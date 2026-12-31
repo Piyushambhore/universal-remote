@@ -39,7 +39,7 @@ test('public demo stays synthetic and explains all routes', async ({ page }) => 
   expect(response.status()).toBe(200);
   expect(response.headers()['content-security-policy']).toContain("connect-src 'none'");
 
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Control your computer');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Local Wi-Fi remote control');
   await expect(page.getByText('Demo only')).toBeVisible();
   await expect(page.getByText(/No device connected/)).toBeVisible();
 
