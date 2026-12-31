@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080e1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Lucky Remote</title>
+<link rel="manifest" href="/app.webmanifest">
+<link rel="apple-touch-icon" href="/192.png">
+<link rel="icon" href="/192.png">
+<link rel="stylesheet" href="/glass.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<main>
+<header><img src="/192.png" width="44" height="44" alt="">
+<div><h1>Lucky Remote</h1><small>UNIVERSAL &nbsp; / &nbsp; 0.1</small></div>
+<span role="status" id="state">Offline</span></header>
+<section id="pair" class="card">
+<div class="illustration" aria-hidden="true">
+<svg viewBox="0 0 200 120" width="200" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+<rect x="29" y="18" width="121" height="75" rx="9"/><path d="M89 93v12m-23 0h46M41 81h77"/>
+<rect x="131" y="49" width="44" height="65" rx="8" fill="#122446"/><path d="M148 105h10"/>
+<path d="M67 46q21-17 42 0M75 55q13-11 26 0M85 65q3-3 6 0" stroke="#79e8dc" stroke-width="5"/>
+</svg>
+</div>
+<h2>Connect a desktop</h2>
+<p>Scan the QR code on your computer or enter its pairing key. Use the same private Wi-Fi.</p>
+<label for="device">Device name</label>
+<input id="device" maxlength="24" autocomplete="off" value="My phone" spellcheck="false">
+<label for="ticket">One-time pairing key</label>
+<input id="ticket" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="22" placeholder="22 characters">
+<button class="accent" id="connect">Request access <span aria-hidden="true">→</span></button>
+</section>
+<section id="verify" class="card" hidden>
+<h2>Check your desktop</h2>
+<p>Enter this number on your computer within 45 seconds to approve this phone.</p>
+<output id="digits"></output>
+</section>
+<section id="controls" hidden>
+<div class="row"><strong id="host"></strong><span id="time"></span></div>
+<section class="card" data-cap="pointer">
+<div class="row" id="surface">
+<div id="pad"><svg width="34" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 3l22 13-10 2-4 10Z" stroke="currentColor" fill="none" stroke-width="2"/></svg>
+<span>Swipe to move</span><small>Tap to click</small></div>
+<div id="wheel" aria-label="Scroll strip">↑<span>Scroll</span>↓</div></div>
+<div class="row"><button id="click">Click</button><button id="up" aria-label="Scroll up">↑</button><button id="down" aria-label="Scroll down">↓</button></div>
+</section>
+<section class="card" data-cap="text">
+<label for="text">Type in the focused app</label>
+<div class="row"><input id="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Text only"><button id="send" class="accent">Send</button></div>
+</section>
+<section class="card" data-cap="media"><div class="row">
+<button data-media="toggle" aria-label="Play or pause">▶ Ⅱ</button>
+<button data-media="down" aria-label="Volume down">Vol −</button>
+<button data-media="up" aria-label="Volume up">Vol +</button>
+<button data-media="mute">Mute</button>
+</div></section>
+<button id="calc" data-cap="calculator">Open Calculator ↗</button>
+</section>
+<p role="alert" id="notice"></p>
+<button id="stop" hidden>Disconnect</button>
+<footer>Local connection &nbsp; • &nbsp; 15 min maximum</footer>
+</main></body></html>

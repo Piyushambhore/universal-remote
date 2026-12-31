@@ -1,0 +1,70 @@
+using System.Net;
+using System.Text;
+using Lucky;
+
+int count = 0;
+void Assert(bool success, string name)
+{
+    if (!success) throw new Exception(name);
+    count++;
+}
+void Reject(Action action, string name)
+{
+    try { action(); }
+    catch (Exception e) when (e is System.Text.Json.JsonException or InvalidDataException or
+        InvalidOperationException or FormatException or IndexOutOfRangeException or ArgumentException)
+    { count++; return; }
+    throw new Exception("Accepted: " + name);
+}
+
+var lan = new Binding(IPAddress.Parse("192.168.1.2"), IPAddress.Parse("255.255.255.0"), "fixture.invalid", 8443);
+Assert(lan.Allows(IPAddress.Parse("192.168.1.3")), "LAN");
+foreach (var ip in new[] { "192.168.2.3", "::1", "203.0.113.4", "127.0.0.1", "172.32.0.1" })
+    Assert(!lan.Allows(IPAddress.Parse(ip)), "peer " + ip);
+foreach (var ip in new[] { "0.0.0.0", "::", "169.254.0.2", "203.0.113.4", "224.0.0.1" })
+    Reject(() => Binding.Select(ip, ip), "public bind");
+Reject(() => Binding.Select("127.0.0.1", "bad.invalid/path"), "host injection");
+var local = Binding.Select("127.0.0.1", "localhost");
+Assert(!local.Allows(lan.Address), "loopback");
+var clock = new Clock();
+var bucket = new Bucket(2, 1, clock);
+Assert(bucket.Take() && bucket.Take() && !bucket.Take(), "burst");
+clock.Advance(1);
+Assert(bucket.Take() && !bucket.Take(), "replenish");
+using var cancel = new CancellationTokenSource();
+Session NewSession() => new(new Smoke(), (_, _, _) => Task.FromResult(false), clock, cancel.Token);
+var session = NewSession();
+Assert(session.Ticket.Length == 22 && session.Ticket != NewSession().Ticket, "random pair");
+Assert(Enumerable.Range(0, 6).All(i => session.TryOpen()) && !session.TryOpen(), "attempt limit");
+clock.Advance(120);
+Assert(!session.TryOpen(), "expiry");
+var second = NewSession();
+cancel.Cancel();
+Assert(!second.TryOpen(), "revoked");
+Assert(Wire.ReadHello("[1,\"pair\",\"fixture\",\"Test device\"]"u8.ToArray(), "fixture") == "Test device", "identity");
+foreach (var bad in new[] {
+    "[1,\"pair\",\"other\",\"Test\"]", "[1,\"pair\",\"fixture\",\"bad\\nname\"]",
+    "[1,\"pair\",\"fixture\",\"X\",0]", "[1,\"pair\",\"fixture\",\"\"]" })
+    Reject(() => Wire.ReadHello(Encoding.UTF8.GetBytes(bad), "fixture"), "invalid hello");
+foreach (var bad in new[] {
+    "", "null", "[]", "{}", "[1]", "[1,1]", "[2,1,\"click\"]", "[1,0,\"click\"]",
+    "[1,2,\"click\"]", "[1,1,\"click\",null]", "[1,1,\"move\",101,0]", "[1,1,\"move\",1.2,0]",
+    "[1,1,\"move\",-101,0]", "[1,1,\"scroll\",6]", "[1,1,\"text\",\"bad\\r\"]",
+    "[1,1,\"text\",\"\\u0000\"]", "[1,1,\"text\",\"\"]", "[1,1,\"text\",false]",
+    "[1,1,\"launch\",\"other\"]", "[1,1,\"media\",\"other\"]", "[1,1,\"shell\"]",
+    "[1,1,\"click\",{}]", "[1,1,\"text\",\"" + new string('x', 81) + "\"]",
+    "[1,1,\"click\"]" + new string(' ', 1024) })
+    Reject(() => Wire.ReadCommand(Encoding.UTF8.GetBytes(bad), 1), "invalid action");
+Assert(Wire.ReadCommand("[1,3,\"move\",100,-100]"u8.ToArray(), 3) == new Command("move", 100, -100), "boundary");
+Console.WriteLine($"PASS {count} protocol, address, session and rate checks");
+await Smoke.Run(approve: false);
+await Smoke.Run(revoke: true);
+return await Smoke.Run();
+
+sealed class Clock : TimeProvider
+{
+    long now;
+    public override long TimestampFrequency => 1000;
+    public override long GetTimestamp() => now;
+    public void Advance(int seconds) => now += seconds * 1000;
+}
