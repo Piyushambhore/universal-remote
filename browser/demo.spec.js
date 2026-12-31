@@ -74,14 +74,14 @@ test('public demo stays synthetic and explains all routes', async ({ page }) => 
   await page.locator('#cpu').selectOption('intel');
   await expect(page.locator('#recommended')).toBeHidden();
 
-  await expect(page.locator('#history a')).toHaveCount(4);
-  const prefix = 'https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/';
+  await expect(page.locator('#history a')).toHaveCount(5);
+  const prefix = 'https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/';
   for (const asset of [
-    'Universal-Remote-0.7.0-win-x64.msi',
-    'Universal-Remote-0.7.0-osx-arm64.dmg',
-    'Universal-Remote-0.7.0-win-x64.zip',
-    'Universal-Remote-0.7.0-osx-arm64.tar.gz',
-    'Universal-Remote-0.7.0-android-test.apk',
+    'Universal-Remote-0.7.1-win-x64.msi',
+    'Universal-Remote-0.7.1-osx-arm64.dmg',
+    'Universal-Remote-0.7.1-win-x64.zip',
+    'Universal-Remote-0.7.1-osx-arm64.tar.gz',
+    'Universal-Remote-0.7.1-android-test.apk',
     'SHA256SUMS.txt'
   ]) {
     const count = await page.locator('a[href="' + prefix + asset + '"]').count();
