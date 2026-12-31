@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#070d18">
-<meta name="description" content="Try the Universal Remote phone controller in a simulation and get the Windows or macOS companion.">
+<meta name="description" content="Try the Universal Remote controller simulation and download the Windows, macOS, and native Android preview builds.">
 <title>Universal Remote · Try the controls</title>
 <link rel="icon" href="/remote.png">
 <link rel="stylesheet" href="/midnight.css">
@@ -18,11 +18,11 @@
 <main>
 <section class="hero">
 <div class="intro">
-<small class="eyebrow"><b></b> UNIVERSAL &nbsp; / &nbsp; V0.5.0 PREVIEW</small>
+<small class="eyebrow"><b></b> UNIVERSAL &nbsp; / &nbsp; V0.7.0 PREVIEW</small>
 <h1>Your phone.<br><em>Your remote.</em></h1>
-<p>Move the pointer, type a note or pause playback from the sofa. Pair Android or iPhone with your own Windows PC or Mac.</p>
+<p>Move the pointer, type a note or pause playback from the sofa. Pair Android natively over private Wi-Fi (no CA certificate needed) or use the trusted-HTTPS browser app on iPhone and Android.</p>
 <div class="actions"><a class="primary" href="#demo">Try the demo ↓</a><a href="#downloads">Download</a></div>
-<p class="fine">The demo runs in this page. Real control requires a trusted HTTPS certificate, a local network and approval at your desktop.</p>
+<p class="fine">The demo runs in this page. Real control stays on your private Wi-Fi and requires explicit 6-digit approval at your visible desktop.</p>
 </div>
 <section id="demo" class="glass" aria-label="Synthetic remote demo">
 <div class="line"><strong>Practice remote</strong><span class="tag">Demo only</span></div>
@@ -49,9 +49,9 @@
 </section>
 </section>
 <section id="downloads">
-<div class="eyebrow">01 &nbsp; / &nbsp; DESKTOP COMPANION</div>
-<h2>Choose your computer</h2>
-<p id="suggestion">Select your desktop and CPU. The preview has no trusted publisher signature. Verify its SHA-256 before use. Respect operating system warnings.</p>
+<div class="eyebrow">01 &nbsp; / &nbsp; DESKTOP + ANDROID</div>
+<h2>Choose your device</h2>
+<p id="suggestion">Select your desktop and CPU. Preview builds lack trusted publisher signatures, and the Android APK is a debug-signed testing build (no Play Store release). Verify SHA-256 before use.</p>
 <div class="choices">
 <label>Platform and CPU<select id="cpu">
 <option value="">Choose your computer</option>
@@ -63,12 +63,13 @@
 <a class="primary" id="recommended" hidden>Download</a>
 </div>
 <div class="cards">
-<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/Universal-Remote-0.5.0-win-x64.msi" id="windows"><strong>Windows <span>↓</span></strong><small>x64 &nbsp; / &nbsp; Per-user installer · MSI</small></a>
-<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/Universal-Remote-0.5.0-osx-arm64.dmg" id="mac"><strong>macOS <span>↓</span></strong><small>Apple silicon &nbsp; / &nbsp; Disk image · DMG</small></a>
+<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-win-x64.msi" id="windows"><strong>Windows <span>↓</span></strong><small>x64 &nbsp; / &nbsp; Per-user installer · MSI</small></a>
+<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-osx-arm64.dmg" id="mac"><strong>macOS <span>↓</span></strong><small>Apple silicon &nbsp; / &nbsp; Disk image · DMG</small></a>
+<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-android-test.apk" id="android"><strong>Android APK <span>↓</span></strong><small>Native testing build &nbsp; / &nbsp; Direct Wi-Fi</small></a>
 </div>
-<p>Prefer a portable package? Download the <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/Universal-Remote-0.5.0-win-x64.zip">Windows ZIP</a> or <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/Universal-Remote-0.5.0-osx-arm64.tar.gz">Apple silicon TAR.GZ</a>.</p>
-<div class="links"><a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/SHA256SUMS.txt">SHA-256 checksums ↗</a>
-<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0">Release notes ↗</a></div>
+<p>Prefer a portable desktop archive? Download the <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-win-x64.zip">Windows ZIP</a> or <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-osx-arm64.tar.gz">Apple silicon TAR.GZ</a>.</p>
+<div class="links"><a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/SHA256SUMS.txt">SHA-256 checksums ↗</a>
+<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.0">Release notes ↗</a></div>
 </section>
 <section id="setup">
 <div class="eyebrow">02 &nbsp; / &nbsp; LOCAL SETUP</div>
@@ -79,21 +80,22 @@
 </div>
 <h3 id="route">Android → Windows</h3>
 <ol>
-<li>Use the same private subnet. Prepare a trusted RSA server certificate with a matching name and a password-protected PFX. Never upload your key here or bypass a trust warning.</li>
+<li>Connect both devices to the same private Wi-Fi subnet. Keep your computer unlocked and visible.</li>
 <li id="install">Open the x64 MSI. Start Universal Remote from the Start menu.</li>
-<li>In Universal Remote, choose your Wi-Fi IPv4 address. Enter the certificate name, select the local PFX and enter its password. Select Start pairing.</li>
-<li id="browser">Scan the desktop QR in Chrome. To install, choose Install app or Add to Home screen. Enter the key from the desktop if needed.</li>
-<li>Request access on your phone. Enter its six digits on the computer. Keep the host visible. Select Revoke and stop there to disconnect. Sessions last up to 15 minutes.</li>
+<li id="mode">Choose your Wi-Fi IPv4 address. Keep Android app · direct Wi-Fi selected (no CA certificate needed). Select Start pairing.</li>
+<li id="browser">Install Universal-Remote-0.7.0-android-test.apk and scan the desktop v2 QR code inside the app (or use manual entry). Chrome PWA with trusted HTTPS also works.</li>
+<li>Type the six digits shown on your phone into the desktop window and select Trust for this session. Sessions last up to 15 minutes.</li>
 </ol>
-<p>The real controller opens at the HTTPS address printed by your desktop. This website cannot pair or control devices. Physical phone combinations still need testing.</p>
-<div class="links"><a href="https://github.com/Piyushambhore/universal-remote/blob/main/SETUP.md">Full certificate and setup guide ↗</a><a href="https://github.com/Piyushambhore/universal-remote/blob/main/threat-model.md">Security limits ↗</a></div>
+<p>This website is an isolated simulation and cannot pair or control devices. Physical phone combinations still need testing.</p>
+<div class="links"><a href="https://github.com/Piyushambhore/universal-remote/blob/main/SETUP.md">Full setup guide ↗</a><a href="https://github.com/Piyushambhore/universal-remote/blob/main/threat-model.md">Security limits ↗</a></div>
 </section>
 <section id="history"><div class="eyebrow">03 &nbsp; / &nbsp; VERSION HISTORY</div>
 <h2>Releases</h2>
 <div class="links">
+<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.0">v0.7.0 · Desktop + Android APK ↗</a>
 <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0">v0.5.0 · Desktop installers ↗</a>
 <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0">v0.1.0 · Original preview ↗</a>
 <a href="https://github.com/Piyushambhore/universal-remote/releases">All GitHub releases ↗</a>
 </div></section></main>
-<footer>Universal Remote &nbsp; / &nbsp; MIT license &nbsp; / &nbsp; v0.5.0</footer>
+<footer>Universal Remote &nbsp; / &nbsp; MIT license &nbsp; / &nbsp; v0.7.0</footer>
 </body></html>

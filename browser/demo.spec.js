@@ -49,9 +49,9 @@ test('public demo stays synthetic and explains all four routes', async ({page}) 
   await expect(page.locator('#recommended')).toHaveAttribute('href', /osx-arm64\.dmg$/);
   await page.locator('#cpu').selectOption('intel');
   await expect(page.locator('#recommended')).toBeHidden();
-  await expect(page.locator('#history a')).toHaveCount(3);
-  const prefix = 'https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/';
-  for (const asset of ['Universal-Remote-0.5.0-win-x64.msi','Universal-Remote-0.5.0-osx-arm64.dmg','Universal-Remote-0.5.0-win-x64.zip','Universal-Remote-0.5.0-osx-arm64.tar.gz','SHA256SUMS.txt'])
+  await expect(page.locator('#history a')).toHaveCount(4);
+  const prefix = 'https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/';
+  for (const asset of ['Universal-Remote-0.7.0-win-x64.msi','Universal-Remote-0.7.0-osx-arm64.dmg','Universal-Remote-0.7.0-win-x64.zip','Universal-Remote-0.7.0-osx-arm64.tar.gz','Universal-Remote-0.7.0-android-test.apk','SHA256SUMS.txt'])
     await expect(page.locator('a[href="' + prefix + asset + '"]')).toHaveCount(1);
   for (const [width,height] of [[320,568],[390,844],[1440,900]]) {
     await page.setViewportSize({width,height});

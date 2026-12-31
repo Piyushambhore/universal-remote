@@ -89,8 +89,11 @@ function guide() {
   el('install').textContent = host === 'Windows' ?
     'Open the x64 MSI. Start Universal Remote from the Start menu.' :
     'Mount the Apple silicon DMG. Drag Universal Remote to Applications. On Intel, build from source. Review Accessibility access. Respect Gatekeeper.';
+  el('mode').textContent = phone === 'Android' ?
+    'Choose your Wi-Fi IPv4 address. Keep Android app · direct Wi-Fi selected (no CA certificate needed). Select Start pairing.' :
+    'Choose your Wi-Fi IPv4 address. Select Browser / iPhone PWA · trusted HTTPS, enter the exact certificate name, select your local PFX and enter its password.';
   el('browser').textContent = phone === 'Android' ?
-    'Scan the desktop QR in Chrome. Choose Install app or Add to Home screen. Enter the desktop key if needed.' :
+    'Install Universal-Remote-0.7.0-android-test.apk and scan the desktop v2 QR code inside the app (or use manual entry). Chrome PWA with trusted HTTPS also works.' :
     'Open the desktop QR link in Safari. Choose Share → Add to Home Screen. Enter the desktop key if needed.';
 }
 el('phone').onchange = el('host').onchange = guide;
