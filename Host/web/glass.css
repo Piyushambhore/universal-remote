@@ -19,7 +19,7 @@ header small{font-size:.62rem;letter-spacing:.21em;font-weight:650}
 p{font-size:.93rem;margin:8px 0 16px}
 label{display:block;font-size:.86rem;font-weight:550;margin:0 0 6px}
 #pair input{margin-bottom:16px}
-input,button{min-width:0;width:100%;min-height:46px;border-radius:14px;font:inherit;color:inherit;border:1px solid #aac6ff38;padding:9px 12px}
+input,button{min-width:0;width:100%;min-height:48px;border-radius:14px;font:inherit;color:inherit;border:1px solid #aac6ff38;padding:9px 12px}
 input{background:#071122a6}
 button{font-size:.91rem;font-weight:600;background:#304568aa;cursor:pointer;touch-action:manipulation;transition:transform .1s,background .1s}
 button:active{transform:scale(.97);background:#375d99}
@@ -28,16 +28,16 @@ button:focus-visible,input:focus-visible{outline:3px solid #8bdeff;outline-offse
 .accent:active{background:#abd6ff}
 #connect{margin-top:6px;min-height:52px;font-size:1rem}
 #connect span{margin-left:10px}
-#surface{height:clamp(164px,32svh,360px);margin-bottom:10px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#surface{height:clamp(185px,39svh,410px);margin-bottom:10px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #pad,#wheel{height:100%;display:flex;flex-direction:column;align-items:center;border-radius:16px;justify-content:center;gap:5px;color:#acd1ff;background:#0b172d}
-#pad{flex:1;background:radial-gradient(#7098d930 1px,transparent 1px) 0 0/14px 14px,#0b172d;box-shadow:inset 0 0 44px #347eff16}
+#pad{flex:1;border:1px solid #4871ae;background:radial-gradient(#7098d930 1px,transparent 1px) 0 0/14px 14px,#0b172d;box-shadow:inset 0 0 44px #347eff16}
 #wheel{width:52px;justify-content:space-around}
 #wheel span{font-size:.79rem;writing-mode:vertical-rl}
 #click{flex:2}
 #up,#down{flex:1}
 #send{width:auto;padding:10px 21px}
 [data-media]{padding:8px 3px;font-size:.84rem}
-#stop{color:#ffcad4;background:#441e304f;border-color:#ff829b55}
+#stop{margin-bottom:10px;color:#ffcad4;background:#441e304f;border-color:#ff829b55}
 #notice{color:#ffd6a1;text-align:center;margin:10px auto}
 output{font-size:2rem;font-weight:bold;letter-spacing:.2em;color:#86edf3}
 footer{text-align:center;font-size:.78rem;margin-top:18px}

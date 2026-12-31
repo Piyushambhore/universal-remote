@@ -35,30 +35,51 @@ public static class Wire
         return label;
     }
 
+    // Validate the complete array before dispatch. The motion path creates no
+    // DOM, intermediate strings or argument arrays.
     public static Command ReadCommand(ReadOnlyMemory<byte> data, int expected)
     {
-        using var doc = Parse(data);
-        var a = doc.RootElement;
-        int length = a.GetArrayLength();
-        if (length < 3 || a[1].GetInt32() != expected) throw new InvalidDataException();
-        return (a[2].GetString(), length) switch
+        if (data.Length > MaxBytes) throw new InvalidDataException();
+        var r = new Utf8JsonReader(data.Span, new JsonReaderOptions { MaxDepth = 1 });
+        Require(ref r, JsonTokenType.StartArray);
+        if (Number(ref r) != 1 || Number(ref r) != expected) throw new InvalidDataException();
+        Require(ref r, JsonTokenType.String);
+        Command command;
+        if (r.ValueTextEquals("move"u8)) command = new("move", Number(ref r, 100), Number(ref r, 100));
+        else if (r.ValueTextEquals("scroll"u8)) command = new("scroll", Number(ref r, 5));
+        else if (r.ValueTextEquals("click"u8)) command = new("click");
+        else if (r.ValueTextEquals("status"u8)) command = new("status");
+        else if (r.ValueTextEquals("bye"u8)) command = new("bye");
+        else
         {
-            ("move", 5) => new("move", Limit(a[3], 100), Limit(a[4], 100)),
-            ("scroll", 4) => new("scroll", Limit(a[3], 5)),
-            ("click", 3) => new("click"),
-            ("text", 4) when a[3].GetString() is { Length: > 0 and <= 80 } s &&
-                !s.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029') => new("text", Value: s),
-            ("media", 4) when a[3].GetString() is "toggle" or "up" or "down" or "mute"
-                => new("media", Value: a[3].GetString()!),
-            ("launch", 4) when a[3].GetString() == "calculator" => new("launch", Value: "calculator"),
-            ("status", 3) => new("status"),
-            ("bye", 3) => new("bye"),
-            _ => throw new InvalidDataException()
-        };
+            var op = r.GetString();
+            Require(ref r, JsonTokenType.String);
+            string value = r.GetString()!;
+            command = op switch
+            {
+                "text" when value.Length is > 0 and <= 80 &&
+                    !value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029') => new("text", Value: value),
+                "media" when value is "toggle" or "up" or "down" or "mute" => new("media", Value: value),
+                "launch" when value == "calculator" => new("launch", Value: value),
+                _ => throw new InvalidDataException()
+            };
+        }
+        Require(ref r, JsonTokenType.EndArray);
+        if (r.Read()) throw new InvalidDataException();
+        return command;
     }
 
-    static int Limit(JsonElement e, int max) =>
-        e.TryGetInt32(out int n) && n >= -max && n <= max ? n : throw new InvalidDataException();
+    static int Number(ref Utf8JsonReader reader, int limit = int.MaxValue)
+    {
+        Require(ref reader, JsonTokenType.Number);
+        if (!reader.TryGetInt32(out var n) || n < -limit || n > limit) throw new InvalidDataException();
+        return n;
+    }
+
+    static void Require(ref Utf8JsonReader reader, JsonTokenType kind)
+    {
+        if (!reader.Read() || reader.TokenType != kind) throw new InvalidDataException();
+    }
 
     static JsonDocument Parse(ReadOnlyMemory<byte> data)
     {
@@ -101,6 +122,16 @@ public record Binding(IPAddress Address, IPAddress Mask, string Name, int Port)
         _ => false
     };
 
+    // Do not propose tunnels or known VPN adapters as a local phone network.
+    public static int Rank(NetworkInterfaceType type, string description, bool gateway)
+    {
+        if (type is not (NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet or
+            NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetT)) return -1;
+        if (Regex.IsMatch(description, @"vpn|wireguard|tailscale|zerotier|wintun|tap-windows|utun|hyper-v|vmware|virtualbox",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return -1;
+        return (type == NetworkInterfaceType.Wireless80211 ? 4 : 0) + (gateway ? 2 : 0);
+    }
+
     public static Binding Select(string ip, string name)
     {
         var address = IPAddress.Parse(ip);
@@ -110,11 +141,20 @@ public record Binding(IPAddress Address, IPAddress Mask, string Name, int Port)
             !Regex.IsMatch(name, @"\A[a-z0-9][a-z0-9.-]*[a-z0-9]\z")))
             throw new ArgumentException("Use a lowercase DNS name or the selected IP.");
         var local = NetworkInterface.GetAllNetworkInterfaces()
-            .Where(n => n.OperationalStatus == OperationalStatus.Up)
+            .Where(n => n.OperationalStatus == OperationalStatus.Up &&
+                (address.Equals(IPAddress.Loopback) || Rank(n.NetworkInterfaceType, n.Name + " " + n.Description, false) >= 0))
             .SelectMany(n => n.GetIPProperties().UnicastAddresses)
             .FirstOrDefault(a => a.Address.Equals(address));
-        if (local is null) throw new ArgumentException("Choose an active interface.");
+        if (local is null || !ValidMask(local.IPv4Mask)) throw new ArgumentException("Choose an active interface.");
         return new(address, local.IPv4Mask, name, 8443);
+    }
+
+    public static bool ValidMask(IPAddress mask)
+    {
+        var bytes = mask.GetAddressBytes();
+        if (bytes.Length != 4) return false;
+        uint bits = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes);
+        return bits >= 0xff000000 && bits <= 0xfffffffc && (~bits & (~bits + 1)) == 0;
     }
 
     public bool Allows(IPAddress? peer)
@@ -122,6 +162,7 @@ public record Binding(IPAddress Address, IPAddress Mask, string Name, int Port)
         if (peer == null) return false;
         if (IPAddress.IsLoopback(Address)) return peer.Equals(IPAddress.Loopback);
         if (!Private(peer)) return false;
+        if (!ValidMask(Mask)) return false;
         var a = Address.GetAddressBytes();
         var b = peer.GetAddressBytes();
         var m = Mask.GetAddressBytes();

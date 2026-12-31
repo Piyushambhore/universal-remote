@@ -7,6 +7,8 @@ public sealed class NativeDesktop : IDesktop
 {
     public string Platform => OperatingSystem.IsWindows() ? "Windows" : "macOS";
 
+    internal static int MacEpoch() => MacEvent(-2, 0, 0, "");
+
     public static bool Permitted() => !OperatingSystem.IsMacOS() || MacEvent(-1, 0, 0, "") == 1;
 
     public static void Check()
@@ -18,7 +20,7 @@ public sealed class NativeDesktop : IDesktop
 
     // Win64 INPUT. The MOUSEINPUT and KEYBDINPUT unions start after padding.
     [StructLayout(LayoutKind.Explicit, Size = 40)]
-    struct Input
+    internal struct Input
     {
         [FieldOffset(0)] public int Type;
         [FieldOffset(8)] public int X;
@@ -69,6 +71,12 @@ public sealed class NativeDesktop : IDesktop
             if (MacEvent(kind, cmd.X, cmd.Y, cmd.Value) != 1) throw new InvalidOperationException();
             return;
         }
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        SendPairs(cmd, events => SendInput((uint)events.Length, events, 40));
+    }
+
+    internal static void SendPairs(Command cmd, Func<Input[], uint> send)
+    {
         Input[] events = cmd.Op switch
         {
             "move" => [new() { X = cmd.X, Y = cmd.Y, MouseFlags = 1 }],
@@ -82,7 +90,10 @@ public sealed class NativeDesktop : IDesktop
             }, false),
             _ => throw new InvalidOperationException()
         };
-        if (!OperatingSystem.IsWindows() || SendInput((uint)events.Length, events, 40) != events.Length)
-            throw new InvalidOperationException();
+        uint count = send(events);
+        if (count == events.Length) return;
+        // A partial down/up batch must never repeat the down or send the remainder.
+        if (count < events.Length && (count & 1) != 0) send([events[count]]);
+        throw new InvalidOperationException();
     }
 }

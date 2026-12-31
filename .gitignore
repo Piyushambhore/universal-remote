@@ -23,3 +23,6 @@ android/local.properties
 *.aab
 *.jks
 *.keystore
+android/.kotlin/
+hs_err_pid*.log
+replay_pid*.log

@@ -8,7 +8,7 @@ import kotlin.math.roundToInt
  * Accumulates every sub-frame touch delta so no finger travel is dropped,
  * paces outbound frames safely under the host's 50 msg/s rate budget,
  * caps pending travel to prevent delayed backlogs, and flushes pending
- * motion immediately before click, scroll, text, media, launch, or bye.
+ * motion immediately before click, scroll, text, media, or launch. Disconnect discards pending input.
  */
 class MoveCoalescer(
     private val minIntervalMs: Long = 22L,
@@ -69,6 +69,9 @@ class MoveCoalescer(
         pendingY = 0f
         lastFlushMs = -minIntervalMs
     }
+
+    @Synchronized
+    fun delayMs(nowMs: Long): Long = (minIntervalMs - (nowMs - lastFlushMs)).coerceIn(1L, minIntervalMs)
 
     @Synchronized
     fun hasPending(): Boolean =

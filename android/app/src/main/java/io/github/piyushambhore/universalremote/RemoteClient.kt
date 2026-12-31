@@ -10,7 +10,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -29,26 +29,28 @@ class RemoteClient(
     private val lock = Any()
     private val machine = ProtocolStateMachine()
     private val moveCoalescer = MoveCoalescer()
-    private val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
+    private val scheduler = ScheduledThreadPoolExecutor(1) { r: Runnable ->
         Thread(r, "ur-heartbeat").apply { isDaemon = true }
-    }
+    }.apply { removeOnCancelPolicy = true }
     private val lastStatusAt = AtomicLong(0L)
 
     private var activeClient: OkHttpClient? = null
     private var activeSocket: WebSocket? = null
-    private var activePayload: PairPayload? = null
     private var heartbeatTask: ScheduledFuture<*>? = null
     private var pairDeadlineTask: ScheduledFuture<*>? = null
 
-    fun connect(payload: PairPayload, rawLabel: String) {
+    private val scroll = MoveCoalescer(maxPending = 5f, maxStep = 5)
+    private var tail: ScheduledFuture<*>? = null
+    private var motionEpoch = 0L
+
+    fun connect(payload: PairPayload, rawLabel: String): Unit = synchronized(lock) {
+        disconnectInternal("Starting a new session.")
         val label = PairPayload.validateDeviceLabel(rawLabel)
         val nowSeconds = clockMillis() / 1000L
         if (payload.expiresUnixSeconds <= nowSeconds) {
             _state.value = SessionState.Offline("This QR code has expired. Start pairing again on your desktop.")
             return
         }
-
-        disconnectInternal("Replaced by a new pairing attempt.")
 
         val client = PinnedTls.createClient(payload, clockMillis)
         val request = Request.Builder()
@@ -57,47 +59,81 @@ class RemoteClient(
             .header("Origin", payload.origin)
             .build()
 
+        machine.beginPairing()
+        activeClient = client
+        _state.value = SessionState.Pairing(payload.origin, payload.shortFingerprint)
+        val ws = client.newWebSocket(request, Listener(payload, label))
+        activeSocket = ws
+        pairDeadlineTask = scheduler.schedule({
+            synchronized(lock) {
+                if (activeSocket === ws && machine.phase != ProtocolStateMachine.Phase.CONNECTED) {
+                    disconnectInternal("Pairing timed out. Start again on your desktop.")
+                }
+            }
+        }, 55, TimeUnit.SECONDS)
+    }
+
+    private fun now() = System.nanoTime() / 1_000_000L
+
+    fun onMoveSample(rawDx: Float, rawDy: Float, sensitivity: Float) =
+        sample(moveCoalescer, rawDx, rawDy, sensitivity)
+
+    fun onScrollSample(delta: Float) = sample(scroll, delta, 0f, 1f)
+
+    private fun sample(target: MoveCoalescer, dx: Float, dy: Float, scale: Float) {
         synchronized(lock) {
-            machine.beginPairing()
-            activeClient = client
-            activePayload = payload
-            _state.value = SessionState.Pairing(payload.origin, payload.shortFingerprint)
-            pairDeadlineTask = scheduler.schedule({
+            val ws = activeSocket ?: return
+            if (machine.phase != ProtocolStateMachine.Phase.CONNECTED || "pointer" !in machine.capabilities) return
+            val other = if (target === scroll) moveCoalescer else scroll
+            if (other.hasPending() && !flushPendingMoves()) return
+            target.accumulate(dx, dy, scale)
+            drain(ws, target)
+        }
+    }
+
+    // One timer drains trailing samples even if the finger stops moving.
+    private fun drain(ws: WebSocket, target: MoveCoalescer) {
+        target.flushIfDue(now())?.let { (dx, dy) ->
+            if (!dispatch(target, dx, dy)) return
+        }
+        if (!target.hasPending() && tail != null) stopTimer()
+        if (target.hasPending() && tail == null) {
+            val epoch = motionEpoch
+            tail = scheduler.schedule({
                 synchronized(lock) {
-                    if (activeSocket != null && machine.phase != ProtocolStateMachine.Phase.CONNECTED) {
-                        disconnectInternal("Pairing timed out. Start again on your desktop.")
+                    if (ws === activeSocket && epoch == motionEpoch) {
+                        tail = null
+                        drain(ws, target)
                     }
                 }
-            }, 55, TimeUnit.SECONDS)
-
-            val ws = client.newWebSocket(request, Listener(payload, label))
-            activeSocket = ws
+            }, target.delayMs(now()), TimeUnit.MILLISECONDS)
         }
     }
 
-    fun onMoveSample(rawDx: Float, rawDy: Float, sensitivity: Float, nowMs: Long = System.nanoTime() / 1_000_000L): Boolean {
-        synchronized(lock) {
-            if (activeSocket == null || machine.phase != ProtocolStateMachine.Phase.CONNECTED ||
-                "pointer" !in machine.capabilities
-            ) return false
-            moveCoalescer.accumulate(rawDx, rawDy, sensitivity)
-            val frame = moveCoalescer.flushIfDue(nowMs) ?: return false
-            return dispatchMoveLocked(frame.first, frame.second)
-        }
+    private fun dispatch(target: MoveCoalescer, dx: Int, dy: Int) =
+        if (target === scroll) sendCommandIfCapable("pointer", false) { WireProtocol.encodeScroll(it, dx) }
+        else sendMove(dx, dy)
+
+    private fun stopTimer() {
+        motionEpoch++
+        tail?.cancel(false)
+        tail = null
     }
 
-    fun flushPendingMoves(nowMs: Long = System.nanoTime() / 1_000_000L): Boolean {
-        synchronized(lock) {
-            if (activeSocket == null || machine.phase != ProtocolStateMachine.Phase.CONNECTED ||
-                "pointer" !in machine.capabilities
-            ) return false
-            val frames = moveCoalescer.flushBarrier(nowMs)
-            var ok = true
-            for ((dx, dy) in frames) {
-                if (!dispatchMoveLocked(dx, dy)) { ok = false; break }
+    fun cancelMotion() = synchronized(lock) {
+        stopTimer()
+        moveCoalescer.reset()
+        scroll.reset()
+    }
+
+    fun flushPendingMoves(): Boolean = synchronized(lock) {
+        stopTimer()
+        for (target in listOf(moveCoalescer, scroll)) {
+            for ((dx, dy) in target.flushBarrier(now())) {
+                if (!dispatch(target, dx, dy)) return false
             }
-            return ok
         }
+        true
     }
 
     fun sendMove(dx: Int, dy: Int): Boolean =
@@ -127,15 +163,10 @@ class RemoteClient(
     fun disconnect(message: String = "Disconnected. Pair again for a new session.") {
         synchronized(lock) {
             val ws = activeSocket
-            if (ws != null && machine.phase == ProtocolStateMachine.Phase.CONNECTED) {
-                try {
-                    val bye = machine.nextCommand { WireProtocol.encodeBye(it) }
-                    ws.send(bye)
-                } catch (_: Exception) {
-                    // Best-effort bye before immediate close.
-                }
-            }
-            disconnectInternal(message)
+            // Only send a courtesy bye on an empty transport. Never drain a backlog on stop.
+            val graceful = ws != null && machine.phase == ProtocolStateMachine.Phase.CONNECTED &&
+                ws.queueSize() == 0L && ws.send(machine.nextCommand { WireProtocol.encodeBye(it) })
+            disconnectInternal(message, graceful)
         }
     }
 
@@ -144,37 +175,17 @@ class RemoteClient(
         scheduler.shutdownNow()
     }
 
-    private fun dispatchMoveLocked(dx: Int, dy: Int): Boolean {
-        val ws = activeSocket ?: return false
-        val json = machine.nextCommand { seq -> WireProtocol.encodeMove(seq, dx, dy) }
-        val frameBytes = json.toByteArray(StandardCharsets.UTF_8).size
-        if (ws.queueSize() + frameBytes > WireProtocol.MAX_OUTBOUND_QUEUE_BYTES) {
-            disconnectInternal("Connection queue overflow. Pair again.")
-            return false
-        }
-        val sent = ws.send(json)
-        if (!sent) {
-            disconnectInternal("Connection interrupted. Pair again.")
-            return false
-        }
-        return true
-    }
-
     private fun sendCommandIfCapable(cap: String, flushMoves: Boolean, builder: (Int) -> String): Boolean {
         synchronized(lock) {
             val ws = activeSocket ?: return false
             if (machine.phase != ProtocolStateMachine.Phase.CONNECTED || cap !in machine.capabilities) {
                 return false
             }
-            if (flushMoves && "pointer" in machine.capabilities) {
-                for ((dx, dy) in moveCoalescer.flushBarrier(System.nanoTime() / 1_000_000L)) {
-                    if (!dispatchMoveLocked(dx, dy)) return false
-                }
-            }
+            if (flushMoves && !flushPendingMoves()) return false
             val json = machine.nextCommand(builder)
             val frameBytes = json.toByteArray(StandardCharsets.UTF_8).size
             if (ws.queueSize() + frameBytes > WireProtocol.MAX_OUTBOUND_QUEUE_BYTES) {
-                disconnectInternal("Connection queue overflow. Pair again.")
+                disconnectInternal("The connection is too slow. Pair again.")
                 return false
             }
             val sent = ws.send(json)
@@ -187,10 +198,10 @@ class RemoteClient(
         }
     }
 
-    private fun sendStatusHeartbeat() {
+    private fun sendStatusHeartbeat(expected: WebSocket) {
         synchronized(lock) {
             val ws = activeSocket ?: return
-            if (machine.phase != ProtocolStateMachine.Phase.CONNECTED) return
+            if (ws !== expected || machine.phase != ProtocolStateMachine.Phase.CONNECTED) return
             if (clockMillis() - lastStatusAt.get() > 15_000L) {
                 disconnectInternal("Desktop did not respond. Pair again.")
                 return
@@ -210,7 +221,7 @@ class RemoteClient(
         }
     }
 
-    private fun disconnectInternal(message: String) {
+    private fun disconnectInternal(message: String, graceful: Boolean = false) {
         heartbeatTask?.cancel(false)
         heartbeatTask = null
         pairDeadlineTask?.cancel(false)
@@ -220,12 +231,11 @@ class RemoteClient(
         val client = activeClient
         activeSocket = null
         activeClient = null
-        activePayload = null
-        moveCoalescer.reset()
+        cancelMotion()
         machine.reset()
 
         try {
-            ws?.close(1000, "closed")
+            if (!graceful || ws?.close(1000, "closed") != true) ws?.cancel()
         } catch (_: Exception) {
         }
         try {
@@ -286,7 +296,7 @@ class RemoteClient(
                                 shortFingerprint = payload.shortFingerprint
                             )
                             heartbeatTask = scheduler.scheduleAtFixedRate(
-                                { sendStatusHeartbeat() },
+                                { sendStatusHeartbeat(webSocket) },
                                 5, 5, TimeUnit.SECONDS
                             )
                         }
@@ -338,9 +348,9 @@ class RemoteClient(
                 if (activeSocket === webSocket) {
                     val reason = when {
                         t.message?.contains("pin", ignoreCase = true) == true ->
-                            "TLS pin mismatch. Connection blocked."
+                            "The computer identity changed. TLS blocked the connection."
                         t is javax.net.ssl.SSLException ->
-                            "TLS verification failed. Check the host QR identity and do not bypass warnings."
+                            "Cannot verify this computer (TLS). Scan a new code. Never ignore a security warning."
                         else ->
                             "Connection ended. Check same private Wi-Fi and start pairing again on your desktop."
                     }

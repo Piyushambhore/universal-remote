@@ -3,7 +3,10 @@ package io.github.piyushambhore.universalremote
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.os.SystemClock
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -82,6 +85,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -155,8 +159,9 @@ private fun UniversalRemoteApp(client: RemoteClient) {
                     colors = listOf(Color(0xFF0C1830), BgDark)
                 )
             )
+            .systemBarsPadding().imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(18.dp),
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         HeaderRow(state)
@@ -192,13 +197,8 @@ private fun UniversalRemoteApp(client: RemoteClient) {
             )
             is SessionState.Pairing -> CardContainer {
                 Text("Pairing securely…", color = StatusTeal, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                Text("Connecting to ${current.origin}", color = TextLight, fontSize = 14.sp)
-                Text(
-                    "Pinned fingerprint: ${current.shortFingerprint}",
-                    color = TextMuted,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace
-                )
+                Text("Checking the computer identity…", color = TextMuted)
+                Details(current.origin, current.shortFingerprint)
                 SecondaryButton("Cancel") { client.disconnect("Pairing cancelled.") }
             }
             is SessionState.Verify -> CardContainer {
@@ -226,19 +226,14 @@ private fun UniversalRemoteApp(client: RemoteClient) {
                         fontFamily = FontFamily.Monospace
                     )
                 }
-                Text(
-                    "Host: ${current.origin}\nFingerprint: ${current.shortFingerprint}",
-                    color = TextMuted,
-                    fontSize = 11.5.sp,
-                    fontFamily = FontFamily.Monospace
-                )
+                Details(current.origin, current.shortFingerprint)
                 SecondaryButton("Cancel") { client.disconnect("Approval cancelled.") }
             }
             is SessionState.Connected -> ConnectedScreen(current, client)
         }
 
         Text(
-            text = "Private Wi-Fi only · Pinned TLS · 15 min max · No background persistence",
+            text = "Private Wi-Fi  ·  15 minutes  ·  Leave the app to disconnect",
             color = TextMuted,
             fontSize = 11.sp,
             textAlign = TextAlign.Center,
@@ -267,7 +262,7 @@ private fun HeaderRow(state: SessionState) {
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text("Universal Remote", color = TextLight, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("ANDROID  ·  0.7.1 PREVIEW", color = TextMuted, fontSize = 11.sp)
+            Text("ANDROID  ·  0.7.7 PREVIEW", color = TextMuted, fontSize = 11.sp)
         }
         Row(
             modifier = Modifier
@@ -301,14 +296,14 @@ private fun OfflineScreen(
     CardContainer {
         Text("Pair with your desktop", color = TextLight, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Open Universal Remote on your computer over the same private Wi-Fi, then scan its QR code. No CA certificate install needed.",
+            "Join the same private Wi-Fi. On your computer, open Universal Remote and select Pair.",
             color = TextMuted,
             fontSize = 13.5.sp
         )
         StyledField(
             value = deviceLabel,
             onValueChange = onDeviceLabelChange,
-            label = "Device name (1–24 ASCII chars)"
+            label = "Phone name (up to 24 letters or numbers)"
         )
         PrimaryButton("Scan desktop QR code", onScanClick)
         if (notice.isNotEmpty()) {
@@ -327,7 +322,7 @@ private fun OfflineScreen(
             modifier = Modifier.align(Alignment.CenterHorizontally)
         ) {
             Text(
-                if (showManual) "Hide manual fallback" else "Can't scan? Manual fallback",
+                if (showManual) "Hide details" else "Enter details by hand",
                 color = AccentBlue,
                 fontSize = 13.sp
             )
@@ -351,10 +346,17 @@ private fun OfflineScreen(
 }
 
 @Composable
+private fun Details(origin: String, fingerprint: String) {
+    var expanded by remember { mutableStateOf(false) }
+    SecondaryButton(if (expanded) "Hide details" else "Connection details") { expanded = !expanded }
+    if (expanded) Text(listOf(origin, fingerprint).filter { it.isNotBlank() }.joinToString("\n"),
+        color = TextMuted, fontFamily = FontFamily.Monospace)
+}
+
+@Composable
 private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient) {
     var textInput by remember { mutableStateOf("") }
     val sensitivity = remember { mutableFloatStateOf(1.5f) }
-    val scrollAccum = remember { mutableFloatStateOf(0f) }
     val minutes = state.secondsLeft / 60
     val seconds = state.secondsLeft % 60
 
@@ -370,12 +372,6 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
     ) {
         Column {
             Text(state.platform, color = TextLight, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "Pin ${state.shortFingerprint}",
-                color = TextMuted,
-                fontSize = 10.5.sp,
-                fontFamily = FontFamily.Monospace
-            )
         }
         Box(
             modifier = Modifier
@@ -393,10 +389,19 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
         }
     }
 
+    Button(
+        onClick = { client.disconnect("Disconnected.") },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = DangerBg, contentColor = DangerRed)
+    ) {
+        Text("Disconnect", fontWeight = FontWeight.SemiBold)
+    }
+
     if ("pointer" in state.capabilities) {
         CardContainer {
             Row(
-                modifier = Modifier.fillMaxWidth().height(276.dp),
+                modifier = Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.39f).dp.coerceIn(220.dp, 410.dp)),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
@@ -415,15 +420,14 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
                         }
                         .pointerInput(Unit) {
                             detectDragGestures(
-                                onDragEnd = { client.flushPendingMoves(SystemClock.elapsedRealtime()) },
-                                onDragCancel = { client.flushPendingMoves(SystemClock.elapsedRealtime()) }
+                                onDragEnd = { client.flushPendingMoves() },
+                                onDragCancel = { client.cancelMotion() }
                             ) { change, dragAmount ->
                                 change.consume()
                                 client.onMoveSample(
                                     rawDx = dragAmount.x,
                                     rawDy = dragAmount.y,
                                     sensitivity = sensitivity.floatValue,
-                                    nowMs = SystemClock.elapsedRealtime()
                                 )
                             }
                         },
@@ -443,15 +447,11 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
                         .border(1.dp, CardBorder, RoundedCornerShape(16.dp))
                         .pointerInput(Unit) {
                             detectDragGestures(
-                                onDragEnd = { scrollAccum.floatValue = 0f },
-                                onDragCancel = { scrollAccum.floatValue = 0f }
+                                onDragEnd = { client.flushPendingMoves() },
+                                onDragCancel = { client.cancelMotion() }
                             ) { change, dragAmount ->
                                 change.consume()
-                                scrollAccum.floatValue += dragAmount.y
-                                if (abs(scrollAccum.floatValue) >= 22f) {
-                                    client.sendScroll((-scrollAccum.floatValue).sign.toInt())
-                                    scrollAccum.floatValue = 0f
-                                }
+                                client.onScrollSample(-dragAmount.y / 22f)
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -463,7 +463,7 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = { client.sendClick() },
-                    modifier = Modifier.weight(1.6f).height(46.dp),
+                    modifier = Modifier.weight(1.6f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF061327))
                 ) {
@@ -526,7 +526,7 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
                     },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF061327)),
-                    modifier = Modifier.height(52.dp)
+                    modifier = Modifier.heightIn(min = 52.dp)
                 ) {
                     Text("Send", fontWeight = FontWeight.Bold)
                 }
@@ -538,9 +538,11 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
         CardContainer {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 SecondaryButton("Play/Pause", Modifier.weight(1.3f)) { client.sendMedia("toggle") }
-                SecondaryButton("Vol −", Modifier.weight(0.95f)) { client.sendMedia("down") }
-                SecondaryButton("Vol +", Modifier.weight(0.95f)) { client.sendMedia("up") }
-                SecondaryButton("Mute", Modifier.weight(0.95f)) { client.sendMedia("mute") }
+                SecondaryButton("Mute", Modifier.weight(1f)) { client.sendMedia("mute") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SecondaryButton("Volume −", Modifier.weight(0.95f)) { client.sendMedia("down") }
+                SecondaryButton("Volume +", Modifier.weight(0.95f)) { client.sendMedia("up") }
             }
         }
     }
@@ -553,14 +555,7 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
         Text(state.notice, color = DangerRed, fontSize = 13.sp)
     }
 
-    Button(
-        onClick = { client.disconnect("Disconnected.") },
-        modifier = Modifier.fillMaxWidth().height(48.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = DangerBg, contentColor = DangerRed)
-    ) {
-        Text("Disconnect", fontWeight = FontWeight.SemiBold)
-    }
+    Details("", state.shortFingerprint)
 }
 
 @Composable
@@ -581,7 +576,7 @@ private fun CardContainer(content: @Composable ColumnScope.() -> Unit) {
 private fun PrimaryButton(label: String, onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(50.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
         shape = RoundedCornerShape(13.dp),
         colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF061327))
     ) {
@@ -593,7 +588,7 @@ private fun PrimaryButton(label: String, onClick: () -> Unit) {
 private fun SecondaryButton(label: String, modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        modifier = modifier.height(44.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(11.dp),
         colors = ButtonDefaults.buttonColors(containerColor = ButtonDark, contentColor = TextLight)
     ) {

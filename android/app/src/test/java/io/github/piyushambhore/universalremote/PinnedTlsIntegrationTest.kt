@@ -233,16 +233,26 @@ class PinnedTlsIntegrationTest {
                 client.connect(payload, "Test Android")
                 val connected = waitForState(client) { it is SessionState.Connected }
                 assertTrue("Expected Connected, got $connected", connected is SessionState.Connected)
-                assertTrue(client.onMoveSample(10f, -8f, sensitivity = 1.5f, nowMs = 100L))
+                client.onMoveSample(10f, -8f, sensitivity = 1.5f)
                 // Small sub-interval sample buffered, must flush BEFORE click ordering barrier.
-                assertFalse(client.onMoveSample(4f, 6f, sensitivity = 1.5f, nowMs = 105L))
+                client.onMoveSample(4f, 6f, sensitivity = 1.5f)
                 assertTrue(client.sendClick())
                 assertTrue(client.sendScroll(1))
                 assertTrue(client.sendText("synthetic"))
                 assertTrue(client.sendMedia("toggle"))
                 assertTrue(client.launchCalculator())
+                // A motion tail must arrive without another event or a gesture-end callback.
+                client.onMoveSample(4f, 5f, 1f)
+                fun awaitFrame(op: String) {
+                    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                    while (System.nanoTime() < end && server.received.none { it.contains(op) }) Thread.sleep(10)
+                    assertTrue(server.received.any { it.contains(op) })
+                }
+                awaitFrame("\"move\",4,5")
                 client.disconnect("Done")
-                Thread.sleep(150)
+                awaitFrame("\"bye\"")
+                assertTrue(client.state.value is SessionState.Offline)
+                assertFalse(client.sendClick())
                 val joined = server.received.joinToString("\n")
                 assertTrue(joined.contains("\"pair\""))
                 assertTrue(joined.contains("\"ready\""))

@@ -65,4 +65,18 @@ class MoveCoalescerTest {
         assertFalse(c.hasPending())
         assertTrue(c.flushBarrier(500L).isEmpty())
     }
+
+    @Test
+    fun trailingFrameAndScrollStayBounded() {
+        val wheel = MoveCoalescer(maxPending = 5f, maxStep = 5)
+        wheel.accumulate(1f, 0f, 1f)
+        assertEquals(1 to 0, wheel.flushIfDue(100))
+        repeat(100000) { wheel.accumulate(-1f, 0f, 1f) }
+        assertEquals(18L, wheel.delayMs(104))
+        assertEquals(null, wheel.flushIfDue(121))
+        assertEquals(-5 to 0, wheel.flushIfDue(122))
+        wheel.accumulate(2f, 0f, 1f)
+        wheel.reset()
+        assertEquals(emptyList<Pair<Int, Int>>(), wheel.flushBarrier(150))
+    }
 }

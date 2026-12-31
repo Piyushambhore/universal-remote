@@ -215,8 +215,9 @@ class ProtocolStateMachine {
 
     fun nextCommand(builder: (Int) -> String): String {
         require(phase == Phase.CONNECTED) { "Session is not approved and online." }
+        val frame = builder(sequence + 1)
         sequence += 1
-        return builder(sequence)
+        return frame
     }
 
     fun reset() {

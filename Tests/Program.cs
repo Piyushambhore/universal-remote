@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using UniversalRemote;
 
+if (args is ["--profile"]) return await Bench.Run();
 int count = 0;
 void Assert(bool success, string name)
 {
@@ -108,6 +109,54 @@ finally
     if (Directory.Exists(tempIdDir)) Directory.Delete(tempIdDir, recursive: true);
 }
 
+var pulseClock = new Clock();
+var pulse = new OwnerPulse(pulseClock);
+pulseClock.Advance(2);
+Assert(pulse.Refresh(), "live owner");
+pulseClock.Advance(5);
+Assert(!pulse.Current() && !pulse.Refresh(), "sleep or UI stall cannot renew authority");
+bool unlocked = true;
+var guarded = new Session(new NullDesktop(), (_, _, _) => Task.FromResult(false), pulseClock,
+    CancellationToken.None, safe: () => unlocked);
+Assert(guarded.TryOpen(), "live session");
+unlocked = false;
+Assert(!guarded.TryOpen(), "lock denies pairing");
+unlocked = true;
+pulseClock.Advance(121);
+Assert(!guarded.TryOpen(), "expired after wake");
+foreach (var mask in new[] { "0.0.0.0", "255.0.255.0", "255.255.255.255", "::1" })
+    Assert(!Binding.ValidMask(IPAddress.Parse(mask)), "invalid mask");
+CheckAdapterRanking();
+void CheckAdapterRanking()
+{
+    var wifi = Binding.Rank(System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211, "Wi-Fi", true);
+    var hotspot = Binding.Rank(System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211, "Wi-Fi Direct", false);
+    var lan = Binding.Rank(System.Net.NetworkInformation.NetworkInterfaceType.Ethernet, "LAN", true);
+    Assert(wifi > hotspot && hotspot > lan && lan >= 0, "multiple adapters and hotspot");
+    Assert(Binding.Rank(System.Net.NetworkInformation.NetworkInterfaceType.Ethernet, "WireGuard VPN", true) < 0, "virtual VPN");
+    Assert(Binding.Rank(System.Net.NetworkInformation.NetworkInterfaceType.Tunnel, "Tunnel", true) < 0, "tunnel");
+}
+foreach (var cmd in new Command[] { new("click"), new("media", Value: "mute"), new("text", Value: "AB") })
+{
+    var issued = new List<NativeDesktop.Input[]>();
+    Reject(() => NativeDesktop.SendPairs(cmd, inputs => { issued.Add(inputs); return 1; }), "short input");
+    var release = issued[1].Single();
+    Assert(issued.Count == 2 && release.Equals(issued[0][1]) &&
+        (cmd.Op == "click" ? release.MouseFlags == 4 : (release.KeyFlags & 2) != 0), "release only");
+}
+foreach (var malformed in new[] { "[1,2,\"click\"]","[1,0,\"click\"]","[1,1,\"click\"][]",
+    "[1,1,\"move\",0.5,0]", "[1,1,\"move\",-2147483648,0]", "[1,1,\"move\",1,1,2]" })
+    Reject(() => Wire.ReadCommand(Encoding.UTF8.GetBytes(malformed), 1), "strict sequence and arity");
+var pressureClock = new Clock();
+var quota = new Bucket(40, 50, pressureClock);
+for (int tick = 0; tick < 900; tick++)
+{
+    for (int j = 0; j < 40; j++) if (!quota.Take()) throw new Exception("early rate limit");
+    if (quota.Take()) throw new Exception("burst bypass");
+    pressureClock.Advance(1);
+}
+Assert(true, "36,000 accepted and 900 rejected in 15 simulated minutes");
+
 Console.WriteLine($"PASS {count} protocol, address, session, identity, persistence, QR and rate checks");
 await Smoke.Run(approve: false);
 await Smoke.Run(revoke: true);
@@ -120,4 +169,10 @@ sealed class Clock : TimeProvider
     public override long TimestampFrequency => 1000;
     public override long GetTimestamp() => now;
     public void Advance(int seconds) => now += seconds * 1000;
+}
+
+sealed class NullDesktop : IDesktop
+{
+    public string Platform => "Windows";
+    public void Apply(Command command) => throw new InvalidOperationException();
 }

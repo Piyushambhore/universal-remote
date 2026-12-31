@@ -18,7 +18,7 @@ async function setup(page, caps = ['pointer', 'media', 'text', 'calculator']) {
       const msg = JSON.parse(raw);
       messages.push(msg);
       if (msg[1] === 'pair') ws.send('[1,"verify","012345"]');
-      if (msg[1] === 'ready') ws.send(JSON.stringify([1,'online','Fixture',caps,900]));
+      if (msg[1] === 'ready') ws.send(JSON.stringify([1,'online','Windows',caps,900]));
       if (msg[2] === 'status') ws.send('[1,"status",895]');
     });
   });
@@ -28,9 +28,9 @@ async function setup(page, caps = ['pointer', 'media', 'text', 'calculator']) {
   await expect(page.locator('#digits')).toHaveText('012345');
   await expect(page.locator('#controls')).toBeHidden();
   expect(messages).toEqual([[1, 'pair', ticket, 'My phone']]);
-  peer.send('[1,"approved","nonce"]');
+  peer.send('[1,"approved","0123456789ABCDEF0123456789ABCDEF"]');
   await expect(page.locator('#state')).toHaveText('Connected');
-  expect(messages[1]).toEqual([1,'ready','nonce']);
+  expect(messages[1]).toEqual([1,'ready','0123456789ABCDEF0123456789ABCDEF']);
   return {messages, peer};
 }
 
@@ -82,5 +82,31 @@ test('narrow, landscape, reduced motion, offline', async ({page}) => {
     expect(await page.locator('#click').evaluate(e => getComputedStyle(e).transitionDuration)).toBe('0s');
   }
   await page.evaluate(() => dispatchEvent(new Event('offline')));
+  await expect(page.locator('#controls')).toBeHidden();
+});
+
+test('motion tail precedes click and cancelled input does not leak', async ({page}) => {
+  const {messages} = await setup(page);
+  await page.locator('#pad').evaluate(pad => {
+    pad.setPointerCapture = () => {};
+    const at = (type, clientX) => pad.dispatchEvent(new PointerEvent(type, {pointerId:7, clientX}));
+    at('pointerdown',0);
+    at('pointermove',10);
+    at('pointermove',12);
+    at('pointerup',16);
+    document.getElementById('click').click();
+    at('pointerdown',0);
+    at('pointermove',10);
+    at('pointermove',12);
+    at('pointercancel',12);
+  });
+  await page.waitForTimeout(90);
+  expect(messages.slice(2)).toEqual([[1,1,'move',15,0],[1,2,'move',9,0],[1,3,'click'],[1,4,'move',15,0]]);
+});
+
+test('invalid server state closes access', async ({page}) => {
+  const {peer} = await setup(page);
+  peer.send('[1,"status",9999]');
+  await expect(page.locator('#state')).toHaveText('Offline');
   await expect(page.locator('#controls')).toBeHidden();
 });

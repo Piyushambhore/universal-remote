@@ -17,12 +17,13 @@ function view(next, message = '') {
 }
 
 function disconnect(message) {
+  clearTimeout(pointer?.timer);
   clearTimeout(deadline);
   clearInterval(heartbeat);
   if (socket) {
     const current = socket;
     socket = null;
-    if (phase === 'Connected' && current.readyState === 1) {
+    if (phase === 'Connected' && current.readyState === 1 && current.bufferedAmount === 0) {
       current.send(JSON.stringify([1, ++sequence, 'bye']));
     }
     current.close();
@@ -33,13 +34,22 @@ function disconnect(message) {
 }
 
 function send(...args) {
+  if (pointer && args[0] !== 'status') flush(pointer, true);
+  transmit(...args);
+}
+
+function transmit(...args) {
   if (phase !== 'Connected') return;
-  if (socket.readyState !== 1 || socket.bufferedAmount > 4096) {
+  const frame = JSON.stringify([1, sequence + 1, ...args]);
+  if (socket.readyState !== 1 || socket.bufferedAmount + new TextEncoder().encode(frame).length > 4096) {
     disconnect('Connection interrupted. Pair again.');
     return;
   }
   $('notice').textContent = '';
-  socket.send(JSON.stringify([1, ++sequence, ...args]));
+  try {
+    socket.send(frame);
+    sequence++;
+  } catch { disconnect('Connection interrupted. Pair again.'); }
 }
 
 function status(seconds) {
@@ -48,6 +58,7 @@ function status(seconds) {
 }
 
 $('connect').onclick = () => {
+  if (phase !== "Offline") return;
   const ticket = $('ticket').value;
   const phone = $('device').value.trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(phone)) {
@@ -61,21 +72,31 @@ $('connect').onclick = () => {
   $('ticket').value = '';
   view('Pairing');
   const ws = socket = new WebSocket('wss://' + location.host + '/v1');
-  deadline = setTimeout(() => disconnect('Pairing timed out.'), 55000);
+  deadline = setTimeout(() => { if (socket === ws) disconnect('Pairing timed out.'); }, 55000);
   ws.onopen = () => {
     if (socket === ws) ws.send(JSON.stringify([1, 'pair', ticket, phone]));
   };
   ws.onmessage = event => {
     if (socket !== ws) return;
-    const [v, kind, value, caps, seconds] = JSON.parse(event.data);
+    let msg;
+    try {
+      if (typeof event.data !== 'string' || event.data.length > 1024) throw Error();
+      msg = JSON.parse(event.data);
+      if (!Array.isArray(msg)) throw Error();
+    } catch { return disconnect('Invalid response. Pair again.'); }
+    const [v, kind, value, caps, seconds] = msg;
+    const validTime = n => Number.isInteger(n) && n >= 1 && n <= 900;
     if (v !== 1) return disconnect('Version mismatch.');
-    if (phase === 'Pairing' && kind === 'verify') {
+    if (phase === 'Pairing' && kind === 'verify' && msg.length === 3 && typeof value === 'string' && /^[0-9]{6}$/.test(value)) {
       $('digits').textContent = value;
       view('Verify');
-    } else if (phase === 'Verify' && kind === 'approved') {
+    } else if (phase === 'Verify' && kind === 'approved' && msg.length === 3 && typeof value === 'string' && /^[0-9A-F]{32}$/.test(value)) {
       $('digits').textContent = '';
+      view('Starting');
       ws.send(JSON.stringify([1, 'ready', value]));
-    } else if (phase === 'Verify' && kind === 'online') {
+    } else if (phase === 'Starting' && kind === 'online' && msg.length === 5 &&
+        ['Windows','macOS'].includes(value) && Array.isArray(caps) && new Set(caps).size === caps.length &&
+        caps.every(c => ['pointer','media','text','calculator'].includes(c)) && validTime(seconds)) {
       clearTimeout(deadline);
       $('host').textContent = value;
       for (const el of document.querySelectorAll('[data-cap]')) el.hidden = !caps.includes(el.dataset.cap);
@@ -83,11 +104,12 @@ $('connect').onclick = () => {
       view('Connected');
       status(seconds);
       heartbeat = setInterval(() => {
+        if (socket !== ws) return;
         if (Date.now() - lastResponse > 15000) disconnect('Desktop did not respond.');
         else send('status');
       }, 5000);
-    } else if (kind === 'status') status(value);
-    else if (kind === 'slow') $('notice').textContent = 'Wait before repeating this control.';
+    } else if (phase === 'Connected' && kind === 'status' && msg.length === 3 && validTime(value)) status(value);
+    else if (phase === 'Connected' && kind === 'slow' && msg.length === 2) $('notice').textContent = 'Wait before repeating this control.';
     else disconnect('Session ended.');
   };
   ws.onclose = ws.onerror = () => {
@@ -113,36 +135,60 @@ document.querySelectorAll('[data-media]').forEach(button => {
   button.onclick = () => send('media', button.dataset.media);
 });
 
-// Hold at most one pointer. Coalesce moves and never queue a gesture after disconnect.
+// One gesture, one timer, at most two motion frames. Never replay a stale tail.
+const clamp = (v, max) => Math.max(-max, Math.min(max, v));
+function flush(p, barrier = false) {
+  clearTimeout(p.timer);
+  for (let n = 0; n < (barrier ? 2 : 1) && p === pointer; n++) {
+    const x = clamp(Math.round(p.dx), 100);
+    const y = p.wheel ? Math.trunc(p.dy / 14) : clamp(Math.round(p.dy), 100);
+    if (!x && !y) return;
+    const delay = p.next - performance.now();
+    if (!barrier && delay > 0) {
+      p.timer = setTimeout(() => flush(p), Math.ceil(delay));
+      return;
+    }
+    p.next = performance.now() + 24;
+    p.dx -= x;
+    p.dy -= p.wheel ? 14 * y : y;
+    if (p.wheel) transmit('scroll', -y);
+    else transmit('move', x, y);
+  }
+  if (!barrier && p === pointer && (Math.round(p.dx) || Math.round(p.dy)))
+    p.timer = setTimeout(() => flush(p), 24);
+}
+
 for (const surface of [$('pad'), $('wheel')]) {
   const wheel = surface === $('wheel');
   surface.onpointerdown = e => {
     if (pointer || phase !== 'Connected') return;
     surface.setPointerCapture(e.pointerId);
-    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, distance: 0, start: performance.now(), last: 0 };
+    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, distance: 0,
+      start: performance.now(), next: 0, dx: 0, dy: 0, wheel };
   };
-  surface.onpointermove = e => {
+  surface.onpointermove = surface.onpointerup = e => {
     const p = pointer;
-    if (!p || e.pointerId !== p.id) return;
-    const now = performance.now();
-    if (now - p.last < 28) return;
+    if (!p || e.pointerId !== p.id || wheel !== p.wheel) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
-    if (wheel && Math.abs(dy) < 14) return;
     p.distance += Math.hypot(dx, dy);
-    const limit = n => Math.max(-100, Math.min(100, Math.round(n * 1.5)));
-    if (wheel) send('scroll', Math.sign(-dy));
-    else if (dx || dy) send('move', limit(dx), limit(dy));
     p.x = e.clientX;
     p.y = e.clientY;
-    p.last = now;
-  };
-  surface.onpointerup = e => {
-    if (e.pointerId !== pointer?.id) return;
-    if (!wheel && pointer.distance < 6 && performance.now() - pointer.start < 300) send('click');
+    if (wheel) p.dy = clamp(p.dy + dy, 70);
+    else {
+      p.dx = clamp(p.dx + 1.5 * dx, 200);
+      p.dy = clamp(p.dy + 1.5 * dy, 200);
+    }
+    const end = e.type === 'pointerup';
+    if (wheel || p.distance >= 6) flush(p, end);
+    if (!end) return;
     pointer = null;
+    if (!wheel && p.distance < 6 && performance.now() - p.start < 300) send('click');
   };
   surface.onpointercancel = surface.onlostpointercapture = e => {
-    if (e.pointerId === pointer?.id) pointer = null;
+    if (e.pointerId === pointer?.id) {
+      clearTimeout(pointer.timer);
+      pointer = null;
+    }
   };
 }
 view('Offline');

@@ -36,6 +36,9 @@ class ProtocolTest {
                 WireProtocol.parseServerMessage("[1,\"online\",\"Windows\",[\"pointer\",\"text\",\"media\",\"calculator\"],900]")
             )
         )
+        assertThrows(IllegalArgumentException::class.java) {
+            sm.nextCommand { WireProtocol.encodeText(it, "bad\ninput") }
+        }
         assertEquals("[1,1,\"move\",12,-30]", sm.nextCommand { WireProtocol.encodeMove(it, 12, -30) })
         assertEquals("[1,2,\"click\"]", sm.nextCommand { WireProtocol.encodeClick(it) })
         assertEquals("[1,3,\"scroll\",1]", sm.nextCommand { WireProtocol.encodeScroll(it, 1) })

@@ -15,8 +15,9 @@
 <body>
 <main>
 <header><img src="/192.png" width="44" height="44" alt="">
-<div><h1>Universal Remote</h1><small>LOCAL &nbsp; / &nbsp; 0.7.1</small></div>
+<div><h1>Universal Remote</h1><small>LOCAL &nbsp; / &nbsp; 0.7.7</small></div>
 <span role="status" id="state">Offline</span></header>
+<button id="stop" hidden>Disconnect</button>
 <section id="pair" class="card">
 <div class="illustration" aria-hidden="true">
 <svg viewBox="0 0 200 120" width="200" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
@@ -25,7 +26,7 @@
 <path d="M67 46q21-17 42 0M75 55q13-11 26 0M85 65q3-3 6 0" stroke="#79e8dc" stroke-width="5"/>
 </svg>
 </div>
-<h2>Connect a desktop</h2>
+<h2>Pair your phone</h2>
 <p>Use the same Wi-Fi. Scan the desktop QR or enter its key. Request access, then type the six digits on your computer.</p>
 <label for="device">Device name</label>
 <input id="device" maxlength="24" autocomplete="off" value="My phone" spellcheck="false">
@@ -60,6 +61,5 @@
 <button id="calc" data-cap="calculator">Open Calculator ↗</button>
 </section>
 <p role="alert" id="notice"></p>
-<button id="stop" hidden>Disconnect</button>
 <footer>Local connection &nbsp; • &nbsp; 15 min maximum</footer>
 </main></body></html>

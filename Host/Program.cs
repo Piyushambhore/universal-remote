@@ -28,14 +28,14 @@ public sealed class Program : Application
 
     public override void Initialize()
     {
-        RequestedThemeVariant = ThemeVariant.Dark;
+        RequestedThemeVariant = ThemeVariant.Light;
         Styles.Add(new FluentTheme());
     }
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
         {
-            var window = new HostWindow();
+            var window = new HostWindow(testWindow);
             lifetime.MainWindow = window;
             if (testWindow)
             {
