@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#070d18">
-<meta name="description" content="Control your Windows PC or Mac from Android or iPhone over private Wi-Fi. Download Universal Remote v0.7.1 and try the isolated demo.">
+<meta name="theme-color" content="#f6f5f1">
+<meta name="description" content="Control your Windows PC or Mac from Android or iPhone over private Wi-Fi. Download Universal Remote v0.7.1.">
 <title>Universal Remote · Local Wi-Fi remote control</title>
 <link rel="icon" href="/remote.png">
 <link rel="stylesheet" href="/midnight.css">
@@ -14,7 +14,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="wrap nav-row">
-    <a class="brand" href="/"><img src="/remote.png" width="34" height="34" alt="">Universal Remote</a>
+    <a class="brand" href="/"><img src="/remote.png" width="32" height="32" alt="">Universal Remote</a>
     <nav aria-label="Primary">
       <a href="#downloads">Download</a>
       <a href="#setup">Setup</a>
@@ -30,56 +30,56 @@
   <div class="wrap">
     <section class="hero" aria-label="Overview">
       <div>
-        <div class="eyebrow"><span class="dot" aria-hidden="true"></span> v0.7.1 Preview &nbsp;·&nbsp; Open source (MIT)</div>
-        <h1>Control your computer <em>from your phone.</em></h1>
-        <p class="hero-lead">Move the cursor, click, scroll, type plain text, control media, or open Calculator over your private Wi-Fi. No cloud relay, no account, and explicit 6-digit approval on your desktop every session.</p>
+        <div class="eyebrow"><span class="dot" aria-hidden="true"></span> v0.7.1 Preview · MIT License</div>
+        <h1>Local Wi-Fi remote control for your own computer.</h1>
+        <p class="hero-lead">Move the pointer, click, scroll, type plain text, control media, or open Calculator from Android or iPhone. Runs strictly on your private Wi-Fi with explicit 6-digit approval at the desktop—no accounts, no cloud relay, and no CA certificate needed on Android.</p>
         <div class="hero-actions">
           <a class="btn-primary" id="hero-cta" href="#downloads">Download v0.7.1 ↓</a>
-          <a class="btn-secondary" href="#demo">Try simulated demo</a>
+          <a class="btn-secondary" href="#demo">Try browser simulation</a>
         </div>
-        <ul class="trust-pills" aria-label="Key safeguards">
+        <ul class="facts" aria-label="Key facts">
           <li>Private Wi-Fi only</li>
           <li>6-digit desktop consent</li>
-          <li>No CA needed on Android</li>
           <li>No telemetry or accounts</li>
         </ul>
       </div>
 
-      <aside class="glass hero-card" aria-label="Direct v0.7.1 downloads">
-        <div class="hero-card-row">
+      <aside class="card summary-box" aria-label="Direct v0.7.1 downloads">
+        <div class="summary-title">Verified v0.7.1 releases</div>
+        <div class="summary-row">
           <div>
             <strong>Windows x64</strong>
-            <span>Per-user MSI installer</span>
+            <span>Per-user MSI · 54.0 MB</span>
           </div>
           <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/Universal-Remote-0.7.1-win-x64.msi">MSI ↓</a>
         </div>
-        <div class="hero-card-row">
+        <div class="summary-row">
           <div>
             <strong>macOS Apple silicon</strong>
-            <span>Disk image (DMG)</span>
+            <span>DMG disk image · 65.3 MB</span>
           </div>
           <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/Universal-Remote-0.7.1-osx-arm64.dmg">DMG ↓</a>
         </div>
-        <div class="hero-card-row">
+        <div class="summary-row">
           <div>
-            <strong>Android native APK</strong>
-            <span>Debug-signed testing build</span>
+            <strong>Android APK</strong>
+            <span>Debug-signed testing · 12.3 MB</span>
           </div>
           <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/Universal-Remote-0.7.1-android-test.apk">APK ↓</a>
         </div>
-        <div class="hero-card-row">
+        <div class="summary-row">
           <div>
             <strong>iPhone &amp; browser</strong>
             <span>Trusted-HTTPS PWA</span>
           </div>
-          <a href="#setup">Guide →</a>
+          <a href="#setup">Setup →</a>
         </div>
       </aside>
     </section>
 
     <section id="downloads" class="band" aria-labelledby="downloads-title">
       <div class="section-head">
-        <div class="eyebrow">01 &nbsp;/&nbsp; Downloads</div>
+        <div class="eyebrow">01 / Downloads</div>
         <h2 id="downloads-title">Get Universal Remote v0.7.1</h2>
         <p id="suggestion">Choose your computer to highlight the right package. Verify every download against <code>SHA256SUMS.txt</code> before installing.</p>
       </div>
@@ -98,17 +98,17 @@
       </div>
 
       <div class="dl-grid">
-        <a class="glass dl-card" id="windows" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/Universal-Remote-0.7.1-win-x64.msi">
+        <a class="card dl-card" id="windows" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/Universal-Remote-0.7.1-win-x64.msi">
           <strong>Windows <span>↓</span></strong>
           <small>x64 · Per-user MSI installer</small>
           <span class="meta">54.0 MB · No publisher signature</span>
         </a>
-        <a class="glass dl-card" id="mac" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/Universal-Remote-0.7.1-osx-arm64.dmg">
+        <a class="card dl-card" id="mac" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/Universal-Remote-0.7.1-osx-arm64.dmg">
           <strong>macOS <span>↓</span></strong>
           <small>Apple silicon · DMG disk image</small>
           <span class="meta">65.3 MB · Ad hoc integrity sign only</span>
         </a>
-        <a class="glass dl-card" id="android" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/Universal-Remote-0.7.1-android-test.apk">
+        <a class="card dl-card" id="android" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/Universal-Remote-0.7.1-android-test.apk">
           <strong>Android APK <span>↓</span></strong>
           <small>Kotlin / Compose · Direct Wi-Fi</small>
           <span class="meta">12.3 MB · Debug-signed testing APK</span>
@@ -123,14 +123,14 @@
         <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.1/SHA256SUMS.txt">SHA-256 checksums ↗</a>
         <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.1">Release notes ↗</a>
       </div>
-      <p class="dl-fine">Preview builds do not have a trusted Windows publisher signature, Apple notarization, or Play Store release. Respect operating system warnings. No automatic discovery or background service is included.</p>
+      <p class="dl-fine">Preview builds do not carry a trusted Windows publisher signature, Apple notarization, or Play Store release. Respect operating system warnings. Microsoft Store packaging is in preparation and not yet published.</p>
     </section>
 
     <section id="setup" class="band" aria-labelledby="setup-title">
       <div class="section-head">
-        <div class="eyebrow">02 &nbsp;/&nbsp; Setup</div>
+        <div class="eyebrow">02 / Setup</div>
         <h2 id="setup-title">Three steps to pair</h2>
-        <p>Select your phone and computer for tailored steps on the same private Wi-Fi network.</p>
+        <p>Select your phone and computer for instructions on the same private Wi-Fi network.</p>
       </div>
 
       <div class="route-controls">
@@ -144,17 +144,17 @@
       <h3 class="route-title" id="route">Android → Windows</h3>
 
       <ol class="steps">
-        <li class="glass step">
+        <li class="card step">
           <span class="step-num">STEP 01</span>
           <h3>Install &amp; pick Wi-Fi</h3>
           <p id="install">Open the x64 MSI and launch Universal Remote. Select your private Wi-Fi IPv4 address (not 127.0.0.1).</p>
         </li>
-        <li class="glass step">
+        <li class="card step">
           <span class="step-num">STEP 02</span>
           <h3>Start pairing &amp; scan QR</h3>
           <p id="browser">Keep Android app · direct Wi-Fi selected (no CA certificate needed). Click Start pairing and scan the v2 QR code inside Universal Remote on Android.</p>
         </li>
-        <li class="glass step">
+        <li class="card step">
           <span class="step-num">STEP 03</span>
           <h3>Approve 6 digits</h3>
           <p>Type the six digits shown on your phone into the visible desktop window within 45 seconds. Sessions last at most 15 minutes and stop when closed or minimized.</p>
@@ -169,25 +169,25 @@
 
     <section id="security" class="band" aria-labelledby="security-title">
       <div class="section-head">
-        <div class="eyebrow">03 &nbsp;/&nbsp; Privacy &amp; security</div>
+        <div class="eyebrow">03 / Privacy &amp; security</div>
         <h2 id="security-title">Local by design. Explicit every time.</h2>
-        <p>Universal Remote runs only between your unlocked computer and your phone on private Wi-Fi. There is no remote relay, no login account, and no unattended access.</p>
+        <p>Universal Remote connects directly between your unlocked computer and your phone on private Wi-Fi. No cloud relay, no user account, and no unattended access.</p>
       </div>
 
       <div class="pillars">
-        <article class="glass pillar">
+        <article class="card pillar">
           <h3>Pinned TLS, no CA install</h3>
-          <p>In direct Android mode, the desktop protects a per-host RSA-2048 identity (DPAPI + owner ACLs on Windows; 0700/0600 on macOS). The QR pins both the certificate DER and SPKI SHA-256 digests with strict SAN and expiry checks.</p>
+          <p>In direct Android mode, the desktop protects a per-host RSA-2048 identity (DPAPI + owner ACLs on Windows; 0700/0600 on macOS). The QR pins both certificate DER and SPKI SHA-256 digests with strict SAN and expiry checks.</p>
         </article>
-        <article class="glass pillar">
+        <article class="card pillar">
           <h3>Private Wi-Fi &amp; consent only</h3>
-          <p>The host starts stopped, accepts private subnet peers only, requires a single-use 2-minute QR ticket, and blocks all actions until you type the phone's 6-digit code into the visible desktop window.</p>
+          <p>The host starts stopped, accepts private subnet peers only, requires a single-use 2-minute QR ticket, and blocks all actions until you enter the phone's 6-digit code into the visible desktop window.</p>
         </article>
-        <article class="glass pillar">
+        <article class="card pillar">
           <h3>Narrow controls, no shell</h3>
           <p>Only pointer move/click/scroll, plain text (≤ 80 chars, no controls), media keys, and Calculator launch are permitted over strict array messages. No screen sharing, clipboard, file transfer, or arbitrary commands.</p>
         </article>
-        <article class="glass pillar">
+        <article class="card pillar">
           <h3>No tracking or persistence</h3>
           <p>No cookies, analytics, cloud storage, auto-start, or background services. Android requests only <code>INTERNET</code> and optional in-memory <code>CAMERA</code> for QR scanning, with backups and cleartext traffic disabled.</p>
         </article>
@@ -200,9 +200,9 @@
 
     <section id="compatibility" class="band" aria-labelledby="compat-title">
       <div class="section-head">
-        <div class="eyebrow">04 &nbsp;/&nbsp; Compatibility</div>
+        <div class="eyebrow">04 / Compatibility</div>
         <h2 id="compat-title">Supported routes &amp; honest test status</h2>
-        <p>Automated checks run on Windows, macOS, Ubuntu, and Android JVM/emulator. Physical device verification remains open for every route.</p>
+        <p>Automated checks run across Windows, macOS, Ubuntu, and Android JVM. Real-device re-verification for v0.7.1 remains pending.</p>
       </div>
 
       <div class="table-wrap">
@@ -225,7 +225,7 @@
             <tr>
               <td>Android native → macOS arm64</td>
               <td>v2 QR-pinned TLS (no CA)</td>
-              <td>JVM TLS/pin tests, Swift adapter &amp; DMG CI</td>
+              <td>JVM TLS/coalescer tests, Swift adapter &amp; DMG CI</td>
               <td>Pending</td>
             </tr>
             <tr>
@@ -247,26 +247,26 @@
 
     <section id="history" class="band" aria-labelledby="history-title">
       <div class="section-head">
-        <div class="eyebrow">05 &nbsp;/&nbsp; Version history</div>
+        <div class="eyebrow">05 / Version history</div>
         <h2 id="history-title">Verified GitHub Releases</h2>
       </div>
       <div class="releases">
-        <article class="glass rel-card">
-          <div class="ver"><strong>v0.7.1</strong><span class="badge-teal">Latest preview</span></div>
-          <p>Windows exportable identity fix, coalesced pointer latency + speed slider, Wi-Fi auto-default, and polished Midnight Glass UI on Android and Windows.</p>
+        <article class="card rel-card">
+          <div class="ver"><strong>v0.7.1</strong><span class="tag">Latest preview</span></div>
+          <p>Windows exportable identity fix, coalesced pointer latency + speed slider, Wi-Fi auto-default, and updated Android and Windows interfaces.</p>
           <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.1">Release v0.7.1 ↗</a>
         </article>
-        <article class="glass rel-card">
+        <article class="card rel-card">
           <div class="ver"><strong>v0.7.0</strong></div>
           <p>First native Kotlin/Compose Android testing APK with v2 QR-pinned TLS (no CA install) and protected per-host identity.</p>
           <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.0">Release v0.7.0 ↗</a>
         </article>
-        <article class="glass rel-card">
+        <article class="card rel-card">
           <div class="ver"><strong>v0.5.0</strong></div>
           <p>Guided Avalonia desktop window, per-user Windows MSI, Apple silicon DMG, and trusted-HTTPS browser/iPhone PWA controller.</p>
           <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0">Release v0.5.0 ↗</a>
         </article>
-        <article class="glass rel-card">
+        <article class="card rel-card">
           <div class="ver"><strong>v0.1.0</strong></div>
           <p>Initial terminal host and portable preview packages. Original tag, filenames, and checksums retained intact.</p>
           <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0">Release v0.1.0 ↗</a>
@@ -280,21 +280,21 @@
     <section id="demo" class="band" aria-labelledby="demo-title">
       <div class="demo-layout">
         <div>
-          <div class="eyebrow">06 &nbsp;/&nbsp; Interactive simulation</div>
-          <h2 id="demo-title">Try the controls right here</h2>
-          <p>This sandbox runs strictly inside your browser page with zero network connections (<code>connect-src 'none'</code>). It previews the layout and gesture feel without pairing or touching any computer.</p>
+          <div class="eyebrow">06 / Interactive simulation</div>
+          <h2 id="demo-title">Try the controls in-browser</h2>
+          <p>This simulation runs strictly inside your browser page with zero network connections (<code>connect-src 'none'</code>). It previews the control logic without pairing or touching any computer.</p>
         </div>
 
-        <div class="glass" id="demo-panel" aria-label="Synthetic remote demo">
-          <div class="line"><strong>Practice remote</strong><span class="badge-teal">Demo only</span></div>
-          <p class="hint">Simulated desktop &nbsp;·&nbsp; No device connected</p>
+        <div class="card" id="demo-panel" aria-label="Synthetic remote demo">
+          <div class="line"><strong>Practice remote</strong><span class="tag">Demo only</span></div>
+          <p class="hint">Simulated desktop · No device connected</p>
           <div id="display">
             <div class="window">
               <div class="line"><small>Sample notes</small><span id="count">0 clicks</span></div>
               <div id="note">Hello from Universal Remote</div>
             </div>
             <div class="line status"><span id="play">Paused</span><span id="volume">Volume 50%</span></div>
-            <svg id="cursor" viewBox="0 0 28 30" width="24" aria-hidden="true"><path d="M3 2l22 14-10 2-4 10z" fill="#fff" stroke="#152343" stroke-width="2"/></svg>
+            <svg id="cursor" viewBox="0 0 28 30" width="22" aria-hidden="true"><path d="M3 2l22 14-10 2-4 10z" fill="#ffffff" stroke="#191b20" stroke-width="2"/></svg>
           </div>
           <div class="line touch">
             <div id="pad" tabindex="0" role="application" aria-label="Simulation trackpad. Drag or use arrow keys. Enter clicks."><span>Swipe to move</span><small>Tap to click</small></div>
@@ -317,7 +317,7 @@
 
 <footer class="foot">
   <div class="wrap foot-row">
-    <span>Universal Remote &nbsp;·&nbsp; MIT License &nbsp;·&nbsp; v0.7.1</span>
+    <span>Universal Remote · MIT License · v0.7.1</span>
     <div class="foot-links">
       <a href="/privacy.html">Privacy</a>
       <a href="#security">Security</a>

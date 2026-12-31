@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#070d18">
+<meta name="theme-color" content="#f6f5f1">
 <meta name="description" content="Privacy policy for Universal Remote: local private Wi-Fi only, explicit desktop consent, zero cloud relay, no telemetry or accounts.">
 <title>Privacy Policy · Universal Remote</title>
 <link rel="icon" href="/remote.png">
@@ -13,7 +13,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="wrap nav-row">
-    <a class="brand" href="/"><img src="/remote.png" width="34" height="34" alt="">Universal Remote</a>
+    <a class="brand" href="/"><img src="/remote.png" width="32" height="32" alt="">Universal Remote</a>
     <nav aria-label="Primary">
       <a href="/">Home</a>
       <a href="/#downloads">Download</a>
@@ -26,12 +26,12 @@
 <main id="main">
   <div class="wrap prose">
     <div>
-      <div class="eyebrow"><span class="dot" aria-hidden="true"></span> Privacy policy &nbsp;·&nbsp; Effective v0.7.1</div>
+      <div class="eyebrow"><span class="dot" aria-hidden="true"></span> Privacy policy · Effective v0.7.1</div>
       <h1>Your network stays yours.</h1>
       <p>Universal Remote has no accounts, no analytics, no advertising, no cloud relay, and no server operated by the project. Control traffic moves strictly between your phone and your own computer over private Wi-Fi.</p>
     </div>
 
-    <section class="glass">
+    <section class="card">
       <h2>1. Data processed locally during a session</h2>
       <p>When you start pairing on your desktop window, the host processes only the minimal data required to complete your session in memory:</p>
       <ul>
@@ -43,7 +43,7 @@
       <p>No session frames, typed text, device labels, or pairing tickets are logged or persisted to disk by the app.</p>
     </section>
 
-    <section class="glass">
+    <section class="card">
       <h2>2. Desktop host identity storage</h2>
       <p>In direct Android Wi-Fi mode, the desktop generates a per-host RSA-2048 TLS certificate so your phone can pin strictly to your computer without installing a CA certificate.</p>
       <ul>
@@ -54,7 +54,7 @@
       <p>In trusted-HTTPS browser/iPhone PWA mode, you supply your own dedicated PFX certificate locally; it is read in memory and never uploaded.</p>
     </section>
 
-    <section class="glass">
+    <section class="card">
       <h2>3. Android app permissions &amp; storage</h2>
       <ul>
         <li><code>INTERNET</code>: used solely to connect over TLS WebSocket (<code>wss://</code>) to the private IPv4 endpoint you scan or enter. Cleartext traffic is disabled.</li>
@@ -63,17 +63,17 @@
       </ul>
     </section>
 
-    <section class="glass">
+    <section class="card">
       <h2>4. Explicit consent &amp; session limits</h2>
       <p>The desktop host starts stopped and requires fresh owner consent for every session by typing the phone's 6-digit code into the visible desktop window. Minimizing or closing the host, backgrounding the Android app, clicking Disconnect/Revoke, losing network connectivity, or reaching the 15-minute maximum ends access immediately. There is no silent persistence, background service, or automatic reconnection.</p>
     </section>
 
-    <section class="glass">
+    <section class="card">
       <h2>5. This static website &amp; third-party hosting</h2>
       <p>This website (<code>universal-remote.pages.dev</code>) is served as static files with a strict Content Security Policy (<code>connect-src 'none'</code>). It sets no cookies, runs no analytics scripts, and cannot pair with or control any device. Release binaries are downloaded directly from GitHub Releases; Cloudflare Pages and GitHub may collect standard infrastructure request logs under their own privacy policies.</p>
     </section>
 
-    <section class="glass">
+    <section class="card">
       <h2>6. Scope &amp; updates</h2>
       <p>Operating system keyboards, input methods, and platform crash reports are outside the app's control. Avoid typing passwords through the phone text field. This policy reflects the open-source code in <a href="https://github.com/Piyushambhore/universal-remote">Piyushambhore/universal-remote</a> and its <a href="https://github.com/Piyushambhore/universal-remote/blob/main/threat-model.md">threat model</a>. Source code is MIT licensed.</p>
     </section>
@@ -82,7 +82,7 @@
 
 <footer class="foot">
   <div class="wrap foot-row">
-    <span>Universal Remote &nbsp;·&nbsp; MIT License &nbsp;·&nbsp; v0.7.1</span>
+    <span>Universal Remote · MIT License · v0.7.1</span>
     <div class="foot-links">
       <a href="/">Home</a>
       <a href="/#downloads">Download</a>
