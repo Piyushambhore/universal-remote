@@ -5,7 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 
-namespace Lucky;
+namespace UniversalRemote;
 
 // Uses only an in-memory loopback identity and a recording adapter.
 public sealed class Smoke : IDesktop

@@ -19,7 +19,7 @@ jobs:
       - run: dotnet restore Host --locked-mode
       - run: dotnet run --project Tests
       - if: runner.os == 'Windows'
-        run: ./windows/Package.ps1
+        run: ./windows/Package.ps1 -TestInstall
       - if: runner.os == 'macOS'
         run: bash mac/build.sh
       - uses: actions/upload-artifact@v4
@@ -28,7 +28,9 @@ jobs:
           path: |
             dist/*.zip
             dist/*.tar.gz
-            dist/SHA256SUMS.txt
+            dist/*.msi
+            dist/*.dmg
+            dist/SHA256WIN.txt
             dist/SHA256MAC.txt
   controller:
     runs-on: ubuntu-latest
@@ -54,3 +56,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/release.sh verify
+  publish-05:
+    if: github.repository == 'Piyushambhore/universal-remote' && github.ref == 'refs/tags/v0.5.0' && github.event_name == 'push'
+    needs: [verify-release]
+    concurrency: publish-universal-remote-05
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: preview-*
+          path: release
+          merge-multiple: true
+      - name: Publish once and verify the public installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/publish-05.sh

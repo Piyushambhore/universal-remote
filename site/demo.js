@@ -4,7 +4,7 @@ const el = id => document.getElementById(id);
 const input = document.querySelector('input');
 const pad = el('pad');
 let x, y, playing, volume, muted, count, line, drag;
-const notes = ['Hello from Lucky', 'Try the play button', 'Ready for the next slide'];
+const notes = ['Hello from Universal Remote', 'Try the play button', 'Ready for the next slide'];
 const say = message => el('message').textContent = message;
 function move(dx, dy) {
   x = Math.max(0, Math.min(92, x + dx));
@@ -87,8 +87,8 @@ function guide() {
   const phone = el('phone').value, host = el('host').value;
   el('route').textContent = phone + ' → ' + host;
   el('install').textContent = host === 'Windows' ?
-    'Extract the Windows x64 ZIP. Run Lucky.exe --self-test, then Run.cmd as a normal user.' :
-    'Extract the Apple silicon archive. On Intel, build from source. Run ./Lucky --self-test and then ./Lucky. Review Accessibility access for the trusted host. Respect Gatekeeper.';
+    'Open the x64 MSI. Start Universal Remote from the Start menu.' :
+    'Mount the Apple silicon DMG. Drag Universal Remote to Applications. On Intel, build from source. Review Accessibility access. Respect Gatekeeper.';
   el('browser').textContent = phone === 'Android' ?
     'Scan the desktop QR in Chrome. Choose Install app or Add to Home screen. Enter the desktop key if needed.' :
     'Open the desktop QR link in Safari. Choose Share → Add to Home Screen. Enter the desktop key if needed.';
@@ -96,3 +96,39 @@ function guide() {
 el('phone').onchange = el('host').onchange = guide;
 reset();
 guide();
+
+function recommend() {
+  const choice = el('cpu').value;
+  const link = el('recommended');
+  const source = choice === 'win' ? el('windows') : choice === 'arm' ? el('mac') : null;
+  link.hidden = !source;
+  if (source) {
+    link.href = source.href;
+    link.textContent = choice === 'win' ? 'Download Windows MSI ↓' : 'Download Mac DMG ↓';
+    el('host').value = choice === 'win' ? 'Windows' : 'macOS';
+  } else link.removeAttribute('href');
+  el('suggestion').textContent = (choice === 'intel' ? 'Intel Macs require a local source build.' :
+    choice === 'other' ? 'Check your CPU in system settings. Only Windows x64 and Apple silicon packages are published.' :
+    source ? 'Confirm your desktop and CPU before installing.' :
+    'On a phone? Open this page on your computer to download its host.') +
+    ' Preview builds lack a trusted publisher signature. Verify SHA-256. Respect OS warnings.';
+  guide();
+}
+el('cpu').onchange = recommend;
+async function detect() {
+  const ua = navigator.userAgent;
+  const mobileMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+  if (/iPhone|iPad/.test(ua) || mobileMac) el('phone').value = 'iPhone';
+  if (/Android|iPhone|iPad/.test(ua) || mobileMac) return recommend();
+  if (/Macintosh/.test(ua)) el('host').value = 'macOS';
+  let arch = {};
+  try {
+    arch = await navigator.userAgentData?.getHighEntropyValues(['architecture','bitness']) || {};
+  } catch { /* The manual CPU choice remains available. */ }
+  if (el('cpu').value) return;
+  if (/Windows/.test(ua) && arch.architecture === 'x86' && arch.bitness === '64') el('cpu').value = 'win';
+  if (/Macintosh/.test(ua) && arch.architecture === 'arm') el('cpu').value = 'arm';
+  if (/Macintosh/.test(ua) && arch.architecture === 'x86') el('cpu').value = 'intel';
+  recommend();
+}
+detect();

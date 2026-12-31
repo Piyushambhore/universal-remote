@@ -15,7 +15,7 @@ test('public demo stays synthetic and explains all four routes', async ({page}) 
   if (!live) {
     await page.route('**/*', route => {
       const name = new URL(route.request().url()).pathname.slice(1) || 'index.html';
-      if (!['index.html','demo.js','lucky.png','midnight.css'].includes(name)) return route.abort();
+      if (!['index.html','demo.js','remote.png','midnight.css'].includes(name)) return route.abort();
       return route.fulfill({path:path.join(dir,name), headers:{'Content-Security-Policy':policy}});
     });
   }
@@ -41,10 +41,17 @@ test('public demo stays synthetic and explains all four routes', async ({page}) 
     await page.locator('#host').selectOption({label:host});
     await expect(page.locator('#route')).toHaveText(phone + ' → ' + host);
     await expect(page.locator('#browser')).toContainText(phone==='Android'?'Chrome':'Safari');
-    await expect(page.locator('#install')).toContainText(host==='Windows'?'Lucky.exe':'Accessibility');
+    await expect(page.locator('#install')).toContainText(host==='Windows'?'MSI':'Accessibility');
   }
-  const prefix = 'https://github.com/Piyushambhore/universal-remote/releases/download/v0.1.0/';
-  for (const asset of ['Lucky-Remote-Universal-0.1.0-win-x64.zip','Lucky-Remote-Universal-0.1.0-osx-arm64.tar.gz','SHA256SUMS.txt'])
+  await page.locator('#cpu').selectOption('win');
+  await expect(page.locator('#recommended')).toHaveAttribute('href', /win-x64\.msi$/);
+  await page.locator('#cpu').selectOption('arm');
+  await expect(page.locator('#recommended')).toHaveAttribute('href', /osx-arm64\.dmg$/);
+  await page.locator('#cpu').selectOption('intel');
+  await expect(page.locator('#recommended')).toBeHidden();
+  await expect(page.locator('#history a')).toHaveCount(3);
+  const prefix = 'https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/';
+  for (const asset of ['Universal-Remote-0.5.0-win-x64.msi','Universal-Remote-0.5.0-osx-arm64.dmg','Universal-Remote-0.5.0-win-x64.zip','Universal-Remote-0.5.0-osx-arm64.tar.gz','SHA256SUMS.txt'])
     await expect(page.locator('a[href="' + prefix + asset + '"]')).toHaveCount(1);
   for (const [width,height] of [[320,568],[390,844],[1440,900]]) {
     await page.setViewportSize({width,height});

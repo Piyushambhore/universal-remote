@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text;
-using Lucky;
+using UniversalRemote;
 
 int count = 0;
 void Assert(bool success, string name)

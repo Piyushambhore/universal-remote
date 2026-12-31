@@ -42,4 +42,6 @@ button:focus-visible,input:focus-visible{outline:3px solid #8bdeff;outline-offse
 output{font-size:2rem;font-weight:bold;letter-spacing:.2em;color:#86edf3}
 footer{text-align:center;font-size:.78rem;margin-top:18px}
 @media(max-height:550px) and (orientation:landscape){main{width:min(100%,850px)}#controls{display:grid;grid-template-columns:1fr 1fr;gap:6px}#controls>.row{grid-column:1/-1}[data-cap=pointer]{grid-row:2/5}.card{margin:0}#pair{max-width:480px;margin:auto}.illustration{display:none}}
+@media(max-width:390px){h1{font-size:.97rem}header{gap:7px}#state{font-size:.72rem;padding:7px}#pair{padding:16px}.illustration svg{width:135px}}
+@media(max-height:720px){.illustration{display:none}}
 @media(prefers-reduced-motion:reduce){button,button:active{transition:none;transform:none}}

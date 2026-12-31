@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace Lucky;
+namespace UniversalRemote;
 
 public sealed class NativeDesktop : IDesktop
 {
@@ -34,7 +34,7 @@ public sealed class NativeDesktop : IDesktop
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     static extern uint SendInput(uint count, Input[] events, int size);
 
-    [DllImport("LuckyMac", EntryPoint = "luckyEvent")]
+    [DllImport("UniversalRemoteMac", EntryPoint = "remoteEvent")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     static extern int MacEvent(int kind, int x, int y, [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
 

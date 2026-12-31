@@ -1,5 +1,11 @@
 :root{font:16px/1.55 system-ui,sans-serif;color:#f4f7ff;background:#070d18;color-scheme:dark}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
+#history{padding:16px 0 40px}
+.choices{flex-wrap:wrap}
+.choices label{min-width:120px}
+#downloads .choices label{min-width:min(260px,100%)}
+@media(max-width:390px){header nav{gap:9px;font-size:.76rem}header .brand{font-size:.86rem}header .brand img{width:26px;height:26px}}
 body{margin:0;background:radial-gradient(ellipse 45% 27% at 78% 20%,#14337399,transparent),radial-gradient(ellipse 40% 21% at 14% 48%,#12365755,transparent)}
 header,main,footer{width:min(1120px,92%);margin:auto}
 header,nav,.brand,.line,.actions,.links,.cards,.choices{display:flex;align-items:center;gap:12px}

@@ -4,24 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#070d18">
-<meta name="description" content="Try the Lucky Remote Universal phone controller in a simulation and get the Windows or macOS companion.">
-<title>Lucky Remote Universal · Try the controls</title>
-<link rel="icon" href="/lucky.png">
+<meta name="description" content="Try the Universal Remote phone controller in a simulation and get the Windows or macOS companion.">
+<title>Universal Remote · Try the controls</title>
+<link rel="icon" href="/remote.png">
 <link rel="stylesheet" href="/midnight.css">
 <script defer src="/demo.js"></script>
 </head>
 <body>
 <header>
-<a class="brand" href="/"><img src="/lucky.png" width="40" height="40" alt="">Lucky Remote</a>
+<a class="brand" href="/"><img src="/remote.png" width="40" height="40" alt="">Universal Remote</a>
 <nav><a href="#setup">Set up</a><a href="https://github.com/Piyushambhore/universal-remote">GitHub ↗</a></nav>
 </header>
 <main>
 <section class="hero">
 <div class="intro">
-<small class="eyebrow"><b></b> UNIVERSAL &nbsp; / &nbsp; V0.1.0 PREVIEW</small>
+<small class="eyebrow"><b></b> UNIVERSAL &nbsp; / &nbsp; V0.5.0 PREVIEW</small>
 <h1>Your phone.<br><em>Your remote.</em></h1>
 <p>Move the pointer, type a note or pause playback from the sofa. Pair Android or iPhone with your own Windows PC or Mac.</p>
-<div class="actions"><a class="primary" href="#demo">Try the demo ↓</a><a href="#downloads">Get the host</a></div>
+<div class="actions"><a class="primary" href="#demo">Try the demo ↓</a><a href="#downloads">Download</a></div>
 <p class="fine">The demo runs in this page. Real control requires a trusted HTTPS certificate, a local network and approval at your desktop.</p>
 </div>
 <section id="demo" class="glass" aria-label="Synthetic remote demo">
@@ -30,7 +30,7 @@
 <div id="display">
 <div class="window">
 <div class="line"><small>Sample notes</small><span id="count">0 clicks</span></div>
-<div id="note">Hello from Lucky</div>
+<div id="note">Hello from Universal Remote</div>
 </div>
 <div class="line status"><span id="play">Paused</span><span id="volume">Volume 50%</span></div>
 <svg id="cursor" viewBox="0 0 28 30" width="24" aria-hidden="true"><path d="M3 2l22 14-10 2-4 10z" fill="#fff" stroke="#152343" stroke-width="2"/></svg>
@@ -51,13 +51,24 @@
 <section id="downloads">
 <div class="eyebrow">01 &nbsp; / &nbsp; DESKTOP COMPANION</div>
 <h2>Choose your computer</h2>
-<p>Download the unsigned early preview from GitHub. Verify its SHA-256 before use. Respect operating system warnings.</p>
-<div class="cards">
-<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.1.0/Lucky-Remote-Universal-0.1.0-win-x64.zip"><strong>Windows <span>↓</span></strong><small>x64 &nbsp; / &nbsp; ZIP &nbsp; / &nbsp; 45.4 MB</small></a>
-<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.1.0/Lucky-Remote-Universal-0.1.0-osx-arm64.tar.gz"><strong>macOS <span>↓</span></strong><small>Apple silicon &nbsp; / &nbsp; TAR.GZ &nbsp; / &nbsp; 44.6 MB</small></a>
+<p id="suggestion">Select your desktop and CPU. The preview has no trusted publisher signature. Verify its SHA-256 before use. Respect operating system warnings.</p>
+<div class="choices">
+<label>Platform and CPU<select id="cpu">
+<option value="">Choose your computer</option>
+<option value="win">Windows · x64</option>
+<option value="arm">Mac · Apple silicon</option>
+<option value="intel">Mac · Intel</option>
+<option value="other">Other or unknown</option>
+</select></label>
+<a class="primary" id="recommended" hidden>Download</a>
 </div>
-<div class="links"><a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.1.0/SHA256SUMS.txt">SHA-256 checksums ↗</a>
-<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0">Release notes ↗</a></div>
+<div class="cards">
+<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/Universal-Remote-0.5.0-win-x64.msi" id="windows"><strong>Windows <span>↓</span></strong><small>x64 &nbsp; / &nbsp; Per-user installer · MSI</small></a>
+<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/Universal-Remote-0.5.0-osx-arm64.dmg" id="mac"><strong>macOS <span>↓</span></strong><small>Apple silicon &nbsp; / &nbsp; Disk image · DMG</small></a>
+</div>
+<p>Prefer a portable package? Download the <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/Universal-Remote-0.5.0-win-x64.zip">Windows ZIP</a> or <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/Universal-Remote-0.5.0-osx-arm64.tar.gz">Apple silicon TAR.GZ</a>.</p>
+<div class="links"><a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.5.0/SHA256SUMS.txt">SHA-256 checksums ↗</a>
+<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0">Release notes ↗</a></div>
 </section>
 <section id="setup">
 <div class="eyebrow">02 &nbsp; / &nbsp; LOCAL SETUP</div>
@@ -69,14 +80,20 @@
 <h3 id="route">Android → Windows</h3>
 <ol>
 <li>Use the same private subnet. Prepare a trusted RSA server certificate with a matching name and a password-protected PFX. Never upload your key here or bypass a trust warning.</li>
-<li id="install">Extract the Windows x64 ZIP. Run Lucky.exe --self-test, then Run.cmd as a normal user.</li>
-<li>In the desktop terminal, enter the private IPv4 address, certificate name and local PFX details. Check the URL and type START.</li>
+<li id="install">Open the x64 MSI. Start Universal Remote from the Start menu.</li>
+<li>In Universal Remote, choose your Wi-Fi IPv4 address. Enter the certificate name, select the local PFX and enter its password. Select Start pairing.</li>
 <li id="browser">Scan the desktop QR in Chrome. To install, choose Install app or Add to Home screen. Enter the key from the desktop if needed.</li>
-<li>Request access on your phone. Enter its six digits on the computer. Keep the host visible. Press Q there to revoke. Sessions last up to 15 minutes.</li>
+<li>Request access on your phone. Enter its six digits on the computer. Keep the host visible. Select Revoke and stop there to disconnect. Sessions last up to 15 minutes.</li>
 </ol>
 <p>The real controller opens at the HTTPS address printed by your desktop. This website cannot pair or control devices. Physical phone combinations still need testing.</p>
 <div class="links"><a href="https://github.com/Piyushambhore/universal-remote/blob/main/SETUP.md">Full certificate and setup guide ↗</a><a href="https://github.com/Piyushambhore/universal-remote/blob/main/threat-model.md">Security limits ↗</a></div>
 </section>
-</main>
-<footer>Lucky Remote Universal &nbsp; / &nbsp; MIT license &nbsp; / &nbsp; v0.1.0</footer>
+<section id="history"><div class="eyebrow">03 &nbsp; / &nbsp; VERSION HISTORY</div>
+<h2>Releases</h2>
+<div class="links">
+<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0">v0.5.0 · Desktop installers ↗</a>
+<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0">v0.1.0 · Original preview ↗</a>
+<a href="https://github.com/Piyushambhore/universal-remote/releases">All GitHub releases ↗</a>
+</div></section></main>
+<footer>Universal Remote &nbsp; / &nbsp; MIT license &nbsp; / &nbsp; v0.5.0</footer>
 </body></html>

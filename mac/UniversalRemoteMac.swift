@@ -2,8 +2,8 @@ import AppKit
 import ApplicationServices
 
 // Called serially by the host. No permission requests or shell commands.
-@_cdecl("luckyEvent")
-public func luckyEvent(_ kind: Int32, _ x: Int32, _ y: Int32,
+@_cdecl("remoteEvent")
+public func remoteEvent(_ kind: Int32, _ x: Int32, _ y: Int32,
                        _ value: UnsafePointer<CChar>) -> Int32 {
     if kind == 0 { return 1 } // load check only
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { return 0 }

@@ -1,9 +1,11 @@
-# Lucky Remote Universal v0.1.0 • early preview
+# Universal Remote v0.5.0 · Desktop preview
 
-One Midnight Glass phone controller, one approved desktop session. QR pairing, touch pointer, click, scroll, plain text, media, volume, Calculator and session status. No backend account. No telemetry.
+[Live simulation](https://universal-remote.pages.dev/) · [Setup guide](https://github.com/Piyushambhore/universal-remote/blob/v0.5.0/SETUP.md) · [Original v0.1.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0)
 
-**Read SETUP.md first.** You need a trusted RSA server certificate and a private network. Both archives are self-contained. Check SHA256SUMS.txt before use. The Windows x64 ZIP is unsigned. Run Lucky.exe --self-test first. For Mac, match the archive to your CPU (osx-arm64 for Apple silicon, osx-x64 for Intel). Extract it, open the Lucky directory and run ./Lucky --self-test. Only the CI runner architecture is included. The Mac build has no Developer ID signature or notarization. Respect OS warnings. See SETUP.md for building locally. Keep the host visible and press Ctrl+C to stop.
+Use the Windows x64 MSI for per-user installation or the Apple silicon DMG for macOS. ZIP and TAR.GZ are portable alternatives. Compare the SHA-256 with SHA256SUMS.txt before use.
 
-Windows tests use synthetic actions. Chromium and WebKit tests use mobile profiles and a mock peer. Physical Android and iPhone connections to Windows and Mac, certificate provisioning, PWA installation, real input and media delivery remain unverified. CI compiled and loaded the Swift adapter. The automated tests send no real input.
+Start the desktop window, select the private Wi-Fi address and your trusted RSA server PFX, then scan the QR in Chrome or Safari. Type the phone's six digits on the computer and explicitly approve. Minimize, close or press Revoke and stop to end access. Reconnect with a fresh QR and approval.
 
-Grant access only to your own phone. Pointer and text input can affect any focused app. There is no screen sharing, clipboard, file transfer, power control, arbitrary command endpoint, unattended access or remote relay. One connection lasts at most 15 minutes. A dropped session requires fresh pairing.
+This preview has no trusted publisher signature or Apple notarization. Respect OS warnings. Physical Android and iPhone pairings, real keyboard, pointer and media delivery, browser installation and OS permissions remain unverified. CI uses synthetic input and a disposable loopback identity. The Windows upgrade test uses an internal installer fixture. The first public version was portable.
+
+Keep both endpoints in sight. Approved input can affect any focused app. There is no screen sharing, file transfer, clipboard, arbitrary command endpoint, power control, automatic startup or public control service.

@@ -64,6 +64,13 @@ test('capability limits and remote disconnect', async ({page}) => {
   await peer.close();
   await expect(page.locator('#state')).toHaveText('Offline');
   await expect(page.locator('#ticket')).toHaveValue('');
+  await page.locator('#connect').tap();
+  await expect(page.locator('#notice')).toContainText('22-character');
+  await page.locator('#ticket').fill('B'.repeat(22));
+  await page.locator('#connect').tap();
+  await expect(page.locator('#digits')).toHaveText('012345');
+  await expect(page.locator('#controls')).toBeHidden();
+  await page.locator('#stop').tap();
 });
 
 test('narrow, landscape, reduced motion, offline', async ({page}) => {

@@ -5,7 +5,7 @@ using System.Net.NetworkInformation;
 using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 
-namespace Lucky;
+namespace UniversalRemote;
 
 public record Command(string Op, int X = 0, int Y = 0, string Value = "");
 public interface IDesktop

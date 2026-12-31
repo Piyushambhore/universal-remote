@@ -91,7 +91,7 @@ $('connect').onclick = () => {
     else disconnect('Session ended.');
   };
   ws.onclose = ws.onerror = () => {
-    if (socket === ws) disconnect('Connection ended. Start a new session on your desktop.');
+    if (socket === ws) disconnect('Connection ended. Start pairing on your desktop, then scan its new QR or enter its new key.');
   };
 };
 

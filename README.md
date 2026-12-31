@@ -1,23 +1,36 @@
-# Lucky Remote Universal
+# Universal Remote
 
-[GitHub repository](https://github.com/Piyushambhore/universal-remote) · [Download v0.1.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0) · [Verified platform builds](https://github.com/Piyushambhore/universal-remote/actions/runs/53034802288)
+[Try the public simulation](https://universal-remote.pages.dev/) · [Downloads and version history](https://github.com/Piyushambhore/universal-remote/releases) · [Set up your desktop](SETUP.md)
 
-A phone-sized remote for your own Windows PC or Mac. The computer runs a visible, foreground host. Your phone opens a local HTTPS page. A single-use QR and desktop approval authorize one connection.
+Control your own computer from an installable mobile web app. The computer hosts the actual controller over HTTPS on your private network. Start an approved session from its visible window. The public Pages site is an isolated demo with no control service.
 
-**0.1.0 is an early preview.** Read [Setup](SETUP.md) and the [threat model](threat-model.md) before use. A trusted RSA certificate is required for a real phone. A private network alone does not establish trust.
+## Version history
 
-| Route | Evidence in this checkout | Still to verify |
+| Version | Distribution |
+|---|---|
+| 0.5.0 preview | Windows x64 per-user MSI and portable ZIP. Apple silicon DMG and portable archive. See [releases](https://github.com/Piyushambhore/universal-remote/releases) for published builds. |
+| [0.1.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0) | First preview. Terminal host and portable packages. Original tag, names and checksums retained. |
+
+## First session
+
+1. Install the desktop host. Open Universal Remote.
+2. Select the private Wi-Fi address. Use a dedicated trusted RSA server PFX with a matching name. Keep the key on the desktop.
+3. Select Start pairing. Scan the QR in Android Chrome or iPhone Safari. Request access.
+4. Enter the phone’s six digits in the desktop window. Check the label and select Trust for this session.
+5. Move, click, scroll, send plain text, control playback and volume or open Calculator. Press Revoke and stop when finished.
+
+The host starts stopped. Closing or minimizing it ends access. Pair again after disconnect. There is no automatic startup, certificate installation, firewall change or cloud control path. Do not bypass security warnings. Real phone use requires a certificate already trusted by both endpoints. The simulation works without it.
+
+| Route | Automated coverage | Physical verification |
 |---|---|---|
-| Android → Windows | Chromium mobile fixture, Windows x64 mock host | Physical Chrome, TLS, install, real input |
-| iPhone → Windows | WebKit mobile fixture, Windows x64 mock host | Physical Safari, TLS, install, real input |
-| Android → macOS | Chromium mobile fixture, macOS CI with Swift adapter load | Physical phone, TLS, install and native events |
-| iPhone → macOS | WebKit mobile fixture, macOS CI with Swift adapter load | Physical phone, TLS, install and native events |
+| Android → Windows | Chromium mobile profile and Windows mock host | Pending |
+| iPhone → Windows | WebKit mobile profile and Windows mock host | Pending |
+| Android → macOS | Chromium mobile profile and Swift adapter load in Mac CI | Pending |
+| iPhone → macOS | WebKit mobile profile and Swift adapter load in Mac CI | Pending |
 
-The pad moves and clicks. A separate strip scrolls. Send up to 80 UTF-16 units of text to the focused app. Play or pause, adjust volume, mute or open Calculator. The controller displays desktop platform, connection state and time remaining. Session identity consists of a phone label and a one-time in-person challenge. No long-lived trust list is stored.
+## Build and verify
 
-## Build and test
-
-Use .NET 10 SDK, Node 24 and npm. Run these from the checkout.
+Use the .NET 10 SDK, Python 3, Node 24 and npm.
 
     dotnet restore Host --locked-mode
     dotnet run --project Tests
@@ -25,8 +38,8 @@ Use .NET 10 SDK, Node 24 and npm. Run these from the checkout.
     npx playwright install chromium webkit
     npm test
 
-Windows PowerShell 7: run `./windows/Package.ps1`. The script publishes the x64 ZIP, extracts it, installs it into an isolated test directory and runs the installed executable with a mock adapter. On a Mac run `bash mac/build.sh`. See [setup](SETUP.md) for requirements and first use. Build outputs go to dist. No installation step activates a listening service.
+On Windows use PowerShell 7 to run `./windows/Package.ps1`. On macOS install Xcode command line tools and run `bash mac/build.sh`. The packaging scripts use the project-local dist directory. CI tests installation in disposable runners. Publish only the six static files inside site to the separate Cloudflare Pages project. Never publish Host, certificates or runtime state there.
 
-[Architecture and wire format](architecture.md) · [Acceptance checks](ACCEPTANCE.md) · [Release notes](RELEASE.md)
+[Architecture and protocol](architecture.md) · [Threat model](threat-model.md) · [Acceptance tests](ACCEPTANCE.md) · [Release notes](RELEASE.md)
 
-MIT licensed. The icons and controller are original. QRCoder is distributed under its [MIT license](LICENSE-QRCoder.txt). Packages include .NET notices. Playwright is a test dependency.
+MIT licensed. The icons and UI are original. Distribution packages include runtime, Avalonia, SkiaSharp, HarfBuzzSharp and QR library notices. Playwright is a test dependency.

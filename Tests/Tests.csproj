@@ -5,5 +5,5 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Host/Lucky.csproj"/></ItemGroup>
+  <ItemGroup><ProjectReference Include="../Host/UniversalRemote.csproj"/></ItemGroup>
 </Project>

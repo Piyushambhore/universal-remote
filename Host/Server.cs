@@ -7,10 +7,10 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 
-namespace Lucky;
+namespace UniversalRemote;
 
 public sealed class Session(IDesktop desktop, Func<string, string, CancellationToken, Task<bool>> approve,
-    TimeProvider clock, CancellationToken ownerStop)
+    TimeProvider clock, CancellationToken ownerStop, Action<string>? connected = null)
 {
     public string Ticket { get; } = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(16));
     readonly long created = clock.GetTimestamp();
@@ -50,6 +50,7 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
             var since = clock.GetTimestamp();
             stop.CancelAfter(TimeSpan.FromMinutes(15));
             await Send(socket, new object[] { 1, "online", desktop.Platform, Wire.Capabilities, 900 }, stop.Token);
+            connected?.Invoke(label);
             var input = new Bucket(40, 50, clock);
             var launch = new Bucket(1, 0.1, clock);
             var typing = new Bucket(2, 2, clock);
