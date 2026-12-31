@@ -15,7 +15,7 @@ if ($LASTEXITCODE) { throw 'Publish failed.' }
 Copy-Item "$build\bin\UniversalRemote.exe",windows/Run.cmd,SETUP.md,LICENSE,LICENSE-QRCoder.txt,RELEASE.md $stage
 python ci/notices.py $stage
 if ($LASTEXITCODE) {throw "License check failed"}
-$base = "Universal-Remote-0.5.0-win-x64"
+$base = "Universal-Remote-0.7.0-win-x64"
 $zip = "$PWD\dist\$base.zip"
 $msi = "$PWD\dist\$base.msi"
 function Build-UniversalRemoteMsi([string]$Version, [string]$Output) {
@@ -29,7 +29,7 @@ function Test-UniversalRemoteProgram([string]$Exe) {
         Write-Output "PASS $mode"
     }
 }
-Build-UniversalRemoteMsi '0.5.0' $msi
+Build-UniversalRemoteMsi '0.7.0' $msi
 Compress-Archive "$stage\*" $zip -Force
 Expand-Archive $zip "$build\verify"
 Test-UniversalRemoteProgram "$build\verify\UniversalRemote.exe"
@@ -55,7 +55,7 @@ if ($TestInstall) {
             if ((Get-ItemPropertyValue $key Version) -ne '0.0.0') {throw 'Fixture did not install'}
         }
         Invoke-UniversalRemoteMsi '/i' $msi
-        if ((Get-ItemPropertyValue $key Version) -ne '0.5.0' -or !(Test-Path $shortcut)) {throw 'Missing per-user version or shortcut'}
+        if ((Get-ItemPropertyValue $key Version) -ne '0.7.0' -or !(Test-Path $shortcut)) {throw 'Missing per-user version or shortcut'}
         Test-UniversalRemoteProgram "$folder\UniversalRemote.exe"
         Invoke-UniversalRemoteMsi '/x' $msi
         if ((Test-Path $folder) -or (Test-Path $shortcut) -or (Test-Path $key)) {throw 'Uninstall left installation data'}

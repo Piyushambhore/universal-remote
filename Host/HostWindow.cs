@@ -33,6 +33,20 @@ public sealed class HostWindow : Window
     readonly TextBlock hint = Label("");
     readonly StackPanel panel = new() { Spacing = 11 };
     readonly ComboBox address = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    readonly ComboBox modeSelect = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        ItemsSource = new[]
+        {
+            "Android app · direct Wi-Fi (no CA needed)",
+            "Browser / iPhone PWA · trusted HTTPS"
+        },
+        SelectedIndex = 0
+    };
+    readonly StackPanel trustedFields = new() { Spacing = 10 };
+    readonly StackPanel directFields = new() { Spacing = 8 };
+    readonly TextBlock identityPreview = Label("Generated on first pairing and protected for your user account.", 13);
+    readonly Button rotateIdentity = ButtonFor("Rotate host identity");
     readonly TextBox name = new() { Watermark = "Exact certificate DNS name or selected IP" };
     readonly TextBox path = new() { Watermark = "Select a local .pfx or .p12" };
     readonly TextBox password = new() { Watermark = "PFX password", PasswordChar = '●' };
@@ -50,6 +64,7 @@ public sealed class HostWindow : Window
     bool closed;
     DateTimeOffset deadline;
     string mode = "";
+    bool IsDirectMode => modeSelect.SelectedIndex == 0;
 
     public HostWindow()
     {
@@ -60,7 +75,7 @@ public sealed class HostWindow : Window
         Background = Ink("#091222");
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var header = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 14) };
-        header.Children.Add(Label("UNIVERSAL REMOTE      0.5.0   PREVIEW", 12));
+        header.Children.Add(Label("UNIVERSAL REMOTE      0.7.0   PREVIEW", 12));
         status.Foreground = Ink("#83E8DB");
         header.Children.Add(status);
         var root = new DockPanel { Margin = new Thickness(22) };
@@ -87,6 +102,19 @@ public sealed class HostWindow : Window
             if (files.Count == 1 && files[0].TryGetLocalPath() is { } file) path.Text = file;
         };
         refresh.Click += (_, _) => Addresses();
+        modeSelect.SelectionChanged += (_, _) => SyncModeFields();
+        rotateIdentity.Click += (_, _) =>
+        {
+            if (active != null || address.SelectedItem is not string ip) return;
+            try
+            {
+                using var rotated = HostIdentity.LoadOrCreate(System.Net.IPAddress.Parse(ip), rotate: true);
+                identityPreview.Text = $"Rotated host fingerprint for {ip}:\n{rotated.FingerprintHex}";
+                hint.Text = "Generated a new protected host identity. Scan a fresh QR on your phone.";
+            }
+            catch (Exception) { hint.Text = "Could not rotate host identity. Check permissions and selected address."; }
+        };
+        address.SelectionChanged += (_, _) => UpdateIdentityPreview();
         stop.Click += (_, _) => Cancel();
         allow.Click += (_, _) => Decide();
         timer.Tick += (_, _) => UpdateTime();
@@ -95,8 +123,30 @@ public sealed class HostWindow : Window
         {
             if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized) Cancel();
         };
+        directFields.Children.Add(Label("Creates a protected per-host TLS identity with no CA certificate install. The Android app pins strictly to this QR identity.", 13));
+        directFields.Children.Add(identityPreview);
+        directFields.Children.Add(rotateIdentity);
+        trustedFields.Children.Add(Label("Enter the exact name on your RSA server certificate. Your phone must resolve it to the chosen address. Keep the key here.", 13));
+        trustedFields.Children.Add(name);
+        trustedFields.Children.Add(path);
+        trustedFields.Children.Add(browse);
+        trustedFields.Children.Add(password);
         Addresses();
+        SyncModeFields();
         Setup("No listener. Use your own unlocked computer on trusted private Wi-Fi.");
+    }
+
+    void SyncModeFields()
+    {
+        directFields.IsVisible = IsDirectMode;
+        trustedFields.IsVisible = !IsDirectMode;
+        UpdateIdentityPreview();
+    }
+
+    void UpdateIdentityPreview()
+    {
+        if (!IsDirectMode || address.SelectedItem is not string ip) return;
+        identityPreview.Text = $"Protected per-host identity for {ip}. Private key stays on this computer.";
     }
 
     void Addresses()
@@ -127,14 +177,13 @@ public sealed class HostWindow : Window
         panel.Children.Add(address);
         panel.Children.Add(Label("127.0.0.1 is for this computer only. Select its private LAN address for a phone.", 13));
         panel.Children.Add(refresh);
-        panel.Children.Add(Label("2   Use an already trusted HTTPS identity", 17));
-        panel.Children.Add(Label("Enter the exact name on your RSA server certificate. Your phone must resolve it to the chosen address. Keep the key here.", 13));
-        panel.Children.Add(name);
-        panel.Children.Add(path);
-        panel.Children.Add(browse);
-        panel.Children.Add(password);
+        panel.Children.Add(Label("2   Choose how your phone connects", 17));
+        panel.Children.Add(modeSelect);
+        panel.Children.Add(directFields);
+        panel.Children.Add(trustedFields);
         panel.Children.Add(Label("3   Start a single 15-minute session", 17));
         panel.Children.Add(start);
+        SyncModeFields();
     }
 
     void Cancel()
@@ -160,13 +209,31 @@ public sealed class HostWindow : Window
         timer.Start();
     }
 
-    void ShowPair(string origin, string ticket)
+    void ShowPair(string origin, string ticket, HostIdentity? identity = null)
     {
         Phase("Scan to pair", 120);
+        if (identity != null)
+        {
+            long exp = DateTimeOffset.UtcNow.AddSeconds(120).ToUnixTimeSeconds();
+            string payload = PairQr.EncodeV2(origin, identity.SpkiPinBase64Url, identity.CertPinBase64Url, ticket, exp);
+            panel.Children.Add(Label("Scan with Universal Remote on Android (same Wi-Fi).", 17));
+            using var qr = QRCodeGenerator.GenerateQrCode(payload, QRCodeGenerator.ECCLevel.M);
+            using var code = new PngByteQRCode(qr);
+            bitmap = new Bitmap(new MemoryStream(code.GetGraphic(8)));
+            panel.Children.Add(new Image { Source = bitmap, Width = 254, Height = 254 });
+            panel.Children.Add(Label("Manual verification details", 14));
+            panel.Children.Add(Label(origin, 15));
+            panel.Children.Add(new TextBox { Text = identity.FingerprintHex, IsReadOnly = true, FontSize = 11 });
+            panel.Children.Add(new TextBox { Text = $"SPKI: {identity.SpkiPinBase64Url}", IsReadOnly = true, FontSize = 11 });
+            panel.Children.Add(new TextBox { Text = $"Cert: {identity.CertPinBase64Url}", IsReadOnly = true, FontSize = 11 });
+            panel.Children.Add(new TextBox { Text = ticket, IsReadOnly = true, FontSize = 16 });
+            hint.Text = "No CA certificate needed. The Android app pins strictly to this QR identity. Match the fingerprint if entering manually.";
+            return;
+        }
         panel.Children.Add(Label("Scan with your phone on the same Wi-Fi.", 17));
-        using var qr = QRCodeGenerator.GenerateQrCode(origin + "/#" + ticket, QRCodeGenerator.ECCLevel.M);
-        using var code = new PngByteQRCode(qr);
-        bitmap = new Bitmap(new MemoryStream(code.GetGraphic(8)));
+        using var qrPwa = QRCodeGenerator.GenerateQrCode(origin + "/#" + ticket, QRCodeGenerator.ECCLevel.M);
+        using var codePwa = new PngByteQRCode(qrPwa);
+        bitmap = new Bitmap(new MemoryStream(codePwa.GetGraphic(8)));
         panel.Children.Add(new Image { Source = bitmap, Width = 254, Height = 254 });
         panel.Children.Add(Label("Or open this address and enter the key", 14));
         panel.Children.Add(Label(origin, 16));
@@ -224,35 +291,43 @@ public sealed class HostWindow : Window
         active = lifetime;
         var token = lifetime.Token;
         start.IsEnabled = false;
-        string message = "Session closed. Enter the PFX password again for a new QR and fresh approval.";
+        string message = "Session closed. Start pairing again for a new QR and fresh approval.";
         try
         {
-            var binding = Binding.Select(ip, string.IsNullOrWhiteSpace(name.Text) ? ip : name.Text.Trim());
-            var file = path.Text?.Trim().Trim('"') ?? "";
-            if (!File.Exists(file) || file.StartsWith(@"\\"))
+            bool direct = IsDirectMode;
+            var binding = Binding.Select(ip, direct || string.IsNullOrWhiteSpace(name.Text) ? ip : name.Text.Trim());
+            var secret = direct ? null : password.Text;
+            var file = direct ? "" : (path.Text?.Trim().Trim('"') ?? "");
+            if (!direct && (!File.Exists(file) || file.StartsWith(@"\\")))
                 throw new SetupError("Choose a local PFX file. See the setup guide for certificate requirements.");
-            var secret = password.Text;
             password.Text = "";
             panel.Children.Clear();
-            panel.Children.Add(Label("Checking your certificate and desktop permissions…"));
+            panel.Children.Add(Label("Checking your identity and desktop permissions…"));
             status.Text = "Checking setup";
             hint.Text = "No listener during validation.";
             stop.IsVisible = true;
             NativeDesktop.Check();
             if (!NativeDesktop.Permitted())
                 throw new SetupError("Review Accessibility in System Settings → Privacy & Security. Grant access only to this trusted host, then restart.");
-            using var certificate = await Task.Run(() => LoadIdentity(file, secret, binding.Name), token);
+            HostIdentity? hostIdentity = direct
+                ? await Task.Run(() => HostIdentity.LoadOrCreate(binding.Address), token)
+                : null;
+            using var identityOwner = hostIdentity;
+            using var certificate = direct
+                ? null
+                : await Task.Run(() => LoadIdentity(file, secret, binding.Name), token);
             secret = null;
             token.ThrowIfCancellationRequested();
+            var serverCert = hostIdentity?.Certificate ?? certificate!;
             var session = new Session(new NativeDesktop(), Approve, TimeProvider.System, token,
                 label => Dispatcher.UIThread.Post(() => { if (!token.IsCancellationRequested) Connected(label); }));
-            await using var app = Server.Build(binding, certificate, session);
+            await using var app = Server.Build(binding, serverCert, session);
             using var stopping = app.Lifetime.ApplicationStopping.Register(lifetime.Cancel);
             try
             {
                 await app.StartAsync(token);
                 token.ThrowIfCancellationRequested();
-                ShowPair(binding.Origin, session.Ticket);
+                ShowPair(binding.Origin, session.Ticket, hostIdentity);
                 await session.Ended.WaitAsync(token);
             }
             finally
@@ -297,6 +372,8 @@ public sealed class HostWindow : Window
     public void CheckFixture()
     {
         if (active != null || stop.IsVisible || address.SelectedIndex != 0) throw new InvalidOperationException();
+        using var fixtureId = HostIdentity.CreateEphemeral(System.Net.IPAddress.Loopback);
+        ShowPair("https://127.0.0.1:8443", "AAAAAAAAAAAAAAAAAAAAAA", fixtureId);
         ShowPair("https://fixture.invalid:8443", "synthetic-only");
         Confirm("Fixture", "123456");
         Connected("Fixture");

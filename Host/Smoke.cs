@@ -34,6 +34,7 @@ public sealed class Smoke : IDesktop
         var url = new Uri(origin.Replace("https:", "wss:") + "/v1");
         using var http = new HttpClient(new HttpClientHandler
         {
+            UseProxy = false,
             ServerCertificateCustomValidationCallback = (_, c, _, _) => cert.Equals(c)
         }) { BaseAddress = new Uri(origin), Timeout = TimeSpan.FromSeconds(5) };
         foreach (var path in new[] { "/", "/app.js", "/glass.css", "/app.webmanifest", "/192.png", "/512.png" })
@@ -43,6 +44,7 @@ public sealed class Smoke : IDesktop
         ClientWebSocket Connect(string? from)
         {
             var ws = new ClientWebSocket();
+            ws.Options.Proxy = null;
             ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => cert.Equals(c);
             if (from != null) ws.Options.SetRequestHeader("Origin", from);
             return ws;
@@ -95,6 +97,85 @@ public sealed class Smoke : IDesktop
         await app.StopAsync(TimeSpan.FromSeconds(4));
         if (revoke) Console.WriteLine("PASS desktop revocation closes the socket.");
         else Console.WriteLine("PASS loopback HTTPS assets, Host, WSS Origin, consent, 6 synthetic actions, status, replay and revocation.");
+        return 0;
+    }
+
+    public static async Task<int> RunV2Pinned()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var id = HostIdentity.CreateEphemeral(IPAddress.Loopback);
+        using var wrongId = HostIdentity.CreateEphemeral(IPAddress.Loopback);
+        var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
+        var desktop = new Smoke();
+        var consent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new Session(desktop, (_, _, ct) => consent.Task.WaitAsync(ct), TimeProvider.System, timeout.Token);
+        await using var app = Server.Build(binding, id.Certificate, session);
+        await app.StartAsync(timeout.Token);
+        string origin = app.Urls.Single();
+        long exp = DateTimeOffset.UtcNow.AddSeconds(120).ToUnixTimeSeconds();
+        string qr = PairQr.EncodeV2(origin, id.SpkiPinBase64Url, id.CertPinBase64Url, session.Ticket, exp);
+        if (!qr.StartsWith("ur://pair?v=2&", StringComparison.Ordinal)) throw new Exception("v2 QR prefix");
+        var url = new Uri(origin.Replace("https:", "wss:") + "/v1");
+
+        bool MatchesPin(X509Certificate? presented, string expectedSpki, string expectedCert)
+        {
+            if (presented is not X509Certificate2 c2) return false;
+            var actualCert = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(SHA256.HashData(c2.RawData));
+            var actualSpki = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(SHA256.HashData(c2.PublicKey.ExportSubjectPublicKeyInfo()));
+            return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(actualCert), Encoding.ASCII.GetBytes(expectedCert)) &&
+                   CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(actualSpki), Encoding.ASCII.GetBytes(expectedSpki)) &&
+                   c2.MatchesHostname("127.0.0.1", allowWildcards: false, allowCommonName: false) &&
+                   c2.NotBefore.ToUniversalTime() <= DateTime.UtcNow &&
+                   c2.NotAfter.ToUniversalTime() > DateTime.UtcNow;
+        }
+
+        // Wrong pin must be rejected during TLS handshake.
+        using (var badWs = new ClientWebSocket())
+        {
+            badWs.Options.Proxy = null;
+            badWs.Options.SetRequestHeader("Origin", origin);
+            badWs.Options.RemoteCertificateValidationCallback = (_, c, _, _) =>
+                MatchesPin(c, wrongId.SpkiPinBase64Url, wrongId.CertPinBase64Url);
+            try
+            {
+                await badWs.ConnectAsync(url, timeout.Token);
+                throw new Exception("Wrong pin accepted");
+            }
+            catch (WebSocketException) { }
+        }
+        if (desktop.events.Count != 0 || session.Claimed) throw new Exception("Wrong pin touched session");
+
+        // Matching pin completes full handshake and action flow.
+        using var ws = new ClientWebSocket();
+        ws.Options.Proxy = null;
+        ws.Options.SetRequestHeader("Origin", origin);
+        ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) =>
+            MatchesPin(c, id.SpkiPinBase64Url, id.CertPinBase64Url);
+        await ws.ConnectAsync(url, timeout.Token);
+        Task Send(params object[] values) => ws.SendAsync(new ArraySegment<byte>(JsonSerializer.SerializeToUtf8Bytes(values)),
+            WebSocketMessageType.Text, true, timeout.Token);
+        async Task<JsonElement> Expect(string state)
+        {
+            var data = new byte[1024];
+            var result = await ws.ReceiveAsync(data.AsMemory(), timeout.Token);
+            var response = JsonSerializer.Deserialize<JsonElement>(data.AsSpan(0, result.Count));
+            if (response[1].GetString() != state) throw new Exception(state);
+            return response;
+        }
+        await Send(1, "pair", session.Ticket, "Android Fixture");
+        await Expect("verify");
+        consent.SetResult(true);
+        var approved = await Expect("approved");
+        await Send(1, "ready", approved[2].GetString()!);
+        await Expect("online");
+        await Send(1, 1, "click");
+        await Send(1, 2, "status");
+        await Expect("status");
+        await Send(1, 3, "bye");
+        await session.Ended.WaitAsync(TimeSpan.FromSeconds(4));
+        if (desktop.events.Count != 1) throw new Exception("Pinned action count");
+        await app.StopAsync(TimeSpan.FromSeconds(4));
+        Console.WriteLine("PASS v2 QR pinned TLS rejects wrong pin and completes valid pinned session.");
         return 0;
     }
 }

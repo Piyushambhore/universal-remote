@@ -128,3 +128,22 @@ public record Binding(IPAddress Address, IPAddress Mask, string Name, int Port)
         return Enumerable.Range(0, 4).All(i => (a[i] & m[i]) == (b[i] & m[i]));
     }
 }
+
+public static class PairQr
+{
+    public const int MaxLength = 512;
+
+    public static string EncodeV2(string origin, string spkiPinBase64Url, string certPinBase64Url, string ticket, long expiresUnixSeconds)
+    {
+        if (!origin.StartsWith("https://", StringComparison.Ordinal))
+            throw new ArgumentException("Origin must use https.");
+        if (!Regex.IsMatch(spkiPinBase64Url, @"\A[A-Za-z0-9_-]{43}\z") ||
+            !Regex.IsMatch(certPinBase64Url, @"\A[A-Za-z0-9_-]{43}\z"))
+            throw new ArgumentException("Pins must be 32-byte base64url SHA-256 digests.");
+        if (!Regex.IsMatch(ticket, @"\A[A-Za-z0-9_-]{22}\z"))
+            throw new ArgumentException("Ticket must be 22 base64url characters.");
+        string qr = $"ur://pair?v=2&u={Uri.EscapeDataString(origin)}&s={spkiPinBase64Url}&c={certPinBase64Url}&t={ticket}&e={expiresUnixSeconds}";
+        if (qr.Length > MaxLength) throw new ArgumentException("QR payload too long.");
+        return qr;
+    }
+}

@@ -56,9 +56,22 @@ foreach (var bad in new[] {
     "[1,1,\"click\"]" + new string(' ', 1024) })
     Reject(() => Wire.ReadCommand(Encoding.UTF8.GetBytes(bad), 1), "invalid action");
 Assert(Wire.ReadCommand("[1,3,\"move\",100,-100]"u8.ToArray(), 3) == new Command("move", 100, -100), "boundary");
-Console.WriteLine($"PASS {count} protocol, address, session and rate checks");
+using var id1 = HostIdentity.CreateEphemeral(IPAddress.Parse("192.168.1.2"));
+using var id2 = HostIdentity.CreateEphemeral(IPAddress.Parse("192.168.1.2"));
+Assert(id1.CertPinBase64Url.Length == 43 && id1.SpkiPinBase64Url.Length == 43, "pin lengths");
+Assert(id1.CertPinBase64Url != id2.CertPinBase64Url && id1.SpkiPinBase64Url != id2.SpkiPinBase64Url, "distinct identities");
+Assert(id1.Certificate.MatchesHostname("192.168.1.2", allowWildcards: false, allowCommonName: false), "id san match");
+Assert(!id1.Certificate.MatchesHostname("192.168.1.3", allowWildcards: false, allowCommonName: false), "id san mismatch");
+Assert(id1.FingerprintHex.Length == 79, "fingerprint hex");
+var v2Qr = PairQr.EncodeV2("https://192.168.1.2:8443", id1.SpkiPinBase64Url, id1.CertPinBase64Url, new string('A', 22), 1800000000);
+Assert(v2Qr.StartsWith("ur://pair?v=2&u=https%3A%2F%2F192.168.1.2%3A8443&", StringComparison.Ordinal), "v2 qr format");
+Reject(() => PairQr.EncodeV2("http://192.168.1.2:8443", id1.SpkiPinBase64Url, id1.CertPinBase64Url, new string('A', 22), 1800000000), "http v2 qr");
+Reject(() => PairQr.EncodeV2("https://192.168.1.2:8443", "short", id1.CertPinBase64Url, new string('A', 22), 1800000000), "bad spki pin");
+Reject(() => PairQr.EncodeV2("https://192.168.1.2:8443", id1.SpkiPinBase64Url, id1.CertPinBase64Url, "bad", 1800000000), "bad ticket");
+Console.WriteLine($"PASS {count} protocol, address, session, identity, QR and rate checks");
 await Smoke.Run(approve: false);
 await Smoke.Run(revoke: true);
+await Smoke.RunV2Pinned();
 return await Smoke.Run();
 
 sealed class Clock : TimeProvider

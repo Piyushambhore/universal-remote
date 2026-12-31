@@ -44,9 +44,34 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium webkit
       - run: npm test
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.0'
+      - name: Run Android unit tests, lint and build testing APK
+        run: |
+          gradle -p android testDebugUnitTest lintDebug assembleDebug --no-daemon
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/Universal-Remote-0.7.0-android-test.apk
+          (cd dist && sha256sum Universal-Remote-0.7.0-android-test.apk | tee SHA256ANDROID.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-Android
+          path: |
+            dist/Universal-Remote-0.7.0-android-test.apk
+            dist/SHA256ANDROID.txt
   verify-release:
     if: github.repository == 'Piyushambhore/universal-remote' && github.event_name != 'pull_request'
-    needs: [desktop, controller]
+    needs: [desktop, controller, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -76,3 +101,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/publish-05.sh
+  publish-07:
+    if: github.repository == 'Piyushambhore/universal-remote' && github.ref == 'refs/tags/v0.7.0' && github.event_name == 'push'
+    needs: [verify-release]
+    concurrency: publish-universal-remote-07
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: preview-*
+          path: release
+          merge-multiple: true
+      - name: Publish once and verify desktop and Android assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/publish-07.sh
