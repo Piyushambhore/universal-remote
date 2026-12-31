@@ -4,98 +4,323 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#070d18">
-<meta name="description" content="Try the Universal Remote controller simulation and download the Windows, macOS, and native Android preview builds.">
-<title>Universal Remote · Try the controls</title>
+<meta name="description" content="Control your Windows PC or Mac from Android or iPhone over private Wi-Fi. Download Universal Remote v0.7.0 and try the isolated demo.">
+<title>Universal Remote · Local Wi-Fi remote control</title>
 <link rel="icon" href="/remote.png">
 <link rel="stylesheet" href="/midnight.css">
 <script defer src="/demo.js"></script>
 </head>
 <body>
-<header>
-<a class="brand" href="/"><img src="/remote.png" width="40" height="40" alt="">Universal Remote</a>
-<nav><a href="#setup">Set up</a><a href="https://github.com/Piyushambhore/universal-remote">GitHub ↗</a></nav>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap nav-row">
+    <a class="brand" href="/"><img src="/remote.png" width="34" height="34" alt="">Universal Remote</a>
+    <nav aria-label="Primary">
+      <a href="#downloads">Download</a>
+      <a href="#setup">Setup</a>
+      <a href="#security">Security</a>
+      <a href="#demo">Demo</a>
+      <a href="/privacy.html">Privacy</a>
+      <a href="https://github.com/Piyushambhore/universal-remote">GitHub ↗</a>
+    </nav>
+  </div>
 </header>
-<main>
-<section class="hero">
-<div class="intro">
-<small class="eyebrow"><b></b> UNIVERSAL &nbsp; / &nbsp; V0.7.0 PREVIEW</small>
-<h1>Your phone.<br><em>Your remote.</em></h1>
-<p>Move the pointer, type a note or pause playback from the sofa. Pair Android natively over private Wi-Fi (no CA certificate needed) or use the trusted-HTTPS browser app on iPhone and Android.</p>
-<div class="actions"><a class="primary" href="#demo">Try the demo ↓</a><a href="#downloads">Download</a></div>
-<p class="fine">The demo runs in this page. Real control stays on your private Wi-Fi and requires explicit 6-digit approval at your visible desktop.</p>
-</div>
-<section id="demo" class="glass" aria-label="Synthetic remote demo">
-<div class="line"><strong>Practice remote</strong><span class="tag">Demo only</span></div>
-<p class="hint">Simulated desktop &nbsp;·&nbsp; No device connected</p>
-<div id="display">
-<div class="window">
-<div class="line"><small>Sample notes</small><span id="count">0 clicks</span></div>
-<div id="note">Hello from Universal Remote</div>
-</div>
-<div class="line status"><span id="play">Paused</span><span id="volume">Volume 50%</span></div>
-<svg id="cursor" viewBox="0 0 28 30" width="24" aria-hidden="true"><path d="M3 2l22 14-10 2-4 10z" fill="#fff" stroke="#152343" stroke-width="2"/></svg>
-</div>
-<div class="line touch">
-<div id="pad" tabindex="0" role="application" aria-label="Simulation trackpad. Drag or use arrow keys. Enter clicks."><span>Swipe to move</span><small>Tap to click</small></div>
-<div class="scroll"><button id="up" aria-label="Scroll up">↑</button><button id="down" aria-label="Scroll down">↓</button></div>
-</div>
-<div class="line">
-<button id="toggle">Play</button><button id="less" aria-label="Volume down">Vol −</button>
-<button id="more" aria-label="Volume up">Vol +</button><button id="mute">Mute</button>
-</div>
-<div class="line"><input aria-label="Demo note" maxlength="32" placeholder="Try sample text" autocomplete="off" spellcheck="false"><button id="send">Send</button></div>
-<div class="line"><button id="calc">Calculator</button><button id="reset">Reset demo</button></div>
-<output aria-live="polite" id="message">Try the pad. Only the mock desktop changes.</output>
-</section>
-</section>
-<section id="downloads">
-<div class="eyebrow">01 &nbsp; / &nbsp; DESKTOP + ANDROID</div>
-<h2>Choose your device</h2>
-<p id="suggestion">Select your desktop and CPU. Preview builds lack trusted publisher signatures, and the Android APK is a debug-signed testing build (no Play Store release). Verify SHA-256 before use.</p>
-<div class="choices">
-<label>Platform and CPU<select id="cpu">
-<option value="">Choose your computer</option>
-<option value="win">Windows · x64</option>
-<option value="arm">Mac · Apple silicon</option>
-<option value="intel">Mac · Intel</option>
-<option value="other">Other or unknown</option>
-</select></label>
-<a class="primary" id="recommended" hidden>Download</a>
-</div>
-<div class="cards">
-<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-win-x64.msi" id="windows"><strong>Windows <span>↓</span></strong><small>x64 &nbsp; / &nbsp; Per-user installer · MSI</small></a>
-<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-osx-arm64.dmg" id="mac"><strong>macOS <span>↓</span></strong><small>Apple silicon &nbsp; / &nbsp; Disk image · DMG</small></a>
-<a class="glass" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-android-test.apk" id="android"><strong>Android APK <span>↓</span></strong><small>Native testing build &nbsp; / &nbsp; Direct Wi-Fi</small></a>
-</div>
-<p>Prefer a portable desktop archive? Download the <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-win-x64.zip">Windows ZIP</a> or <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-osx-arm64.tar.gz">Apple silicon TAR.GZ</a>.</p>
-<div class="links"><a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/SHA256SUMS.txt">SHA-256 checksums ↗</a>
-<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.0">Release notes ↗</a></div>
-</section>
-<section id="setup">
-<div class="eyebrow">02 &nbsp; / &nbsp; LOCAL SETUP</div>
-<h2>Pair your devices</h2>
-<div class="choices">
-<label>Phone<select id="phone"><option>Android</option><option>iPhone</option></select></label>
-<label>Computer<select id="host"><option>Windows</option><option>macOS</option></select></label>
-</div>
-<h3 id="route">Android → Windows</h3>
-<ol>
-<li>Connect both devices to the same private Wi-Fi subnet. Keep your computer unlocked and visible.</li>
-<li id="install">Open the x64 MSI. Start Universal Remote from the Start menu.</li>
-<li id="mode">Choose your Wi-Fi IPv4 address. Keep Android app · direct Wi-Fi selected (no CA certificate needed). Select Start pairing.</li>
-<li id="browser">Install Universal-Remote-0.7.0-android-test.apk and scan the desktop v2 QR code inside the app (or use manual entry). Chrome PWA with trusted HTTPS also works.</li>
-<li>Type the six digits shown on your phone into the desktop window and select Trust for this session. Sessions last up to 15 minutes.</li>
-</ol>
-<p>This website is an isolated simulation and cannot pair or control devices. Physical phone combinations still need testing.</p>
-<div class="links"><a href="https://github.com/Piyushambhore/universal-remote/blob/main/SETUP.md">Full setup guide ↗</a><a href="https://github.com/Piyushambhore/universal-remote/blob/main/threat-model.md">Security limits ↗</a></div>
-</section>
-<section id="history"><div class="eyebrow">03 &nbsp; / &nbsp; VERSION HISTORY</div>
-<h2>Releases</h2>
-<div class="links">
-<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.0">v0.7.0 · Desktop + Android APK ↗</a>
-<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0">v0.5.0 · Desktop installers ↗</a>
-<a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0">v0.1.0 · Original preview ↗</a>
-<a href="https://github.com/Piyushambhore/universal-remote/releases">All GitHub releases ↗</a>
-</div></section></main>
-<footer>Universal Remote &nbsp; / &nbsp; MIT license &nbsp; / &nbsp; v0.7.0</footer>
-</body></html>
+
+<main id="main">
+  <div class="wrap">
+    <section class="hero" aria-label="Overview">
+      <div>
+        <div class="eyebrow"><span class="dot" aria-hidden="true"></span> v0.7.0 Preview &nbsp;·&nbsp; Open source (MIT)</div>
+        <h1>Control your computer <em>from your phone.</em></h1>
+        <p class="hero-lead">Move the cursor, click, scroll, type plain text, control media, or open Calculator over your private Wi-Fi. No cloud relay, no account, and explicit 6-digit approval on your desktop every session.</p>
+        <div class="hero-actions">
+          <a class="btn-primary" id="hero-cta" href="#downloads">Download v0.7.0 ↓</a>
+          <a class="btn-secondary" href="#demo">Try simulated demo</a>
+        </div>
+        <ul class="trust-pills" aria-label="Key safeguards">
+          <li>Private Wi-Fi only</li>
+          <li>6-digit desktop consent</li>
+          <li>No CA needed on Android</li>
+          <li>No telemetry or accounts</li>
+        </ul>
+      </div>
+
+      <aside class="glass hero-card" aria-label="Direct v0.7.0 downloads">
+        <div class="hero-card-row">
+          <div>
+            <strong>Windows x64</strong>
+            <span>Per-user MSI installer</span>
+          </div>
+          <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-win-x64.msi">MSI ↓</a>
+        </div>
+        <div class="hero-card-row">
+          <div>
+            <strong>macOS Apple silicon</strong>
+            <span>Disk image (DMG)</span>
+          </div>
+          <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-osx-arm64.dmg">DMG ↓</a>
+        </div>
+        <div class="hero-card-row">
+          <div>
+            <strong>Android native APK</strong>
+            <span>Debug-signed testing build</span>
+          </div>
+          <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-android-test.apk">APK ↓</a>
+        </div>
+        <div class="hero-card-row">
+          <div>
+            <strong>iPhone &amp; browser</strong>
+            <span>Trusted-HTTPS PWA</span>
+          </div>
+          <a href="#setup">Guide →</a>
+        </div>
+      </aside>
+    </section>
+
+    <section id="downloads" class="band" aria-labelledby="downloads-title">
+      <div class="section-head">
+        <div class="eyebrow">01 &nbsp;/&nbsp; Downloads</div>
+        <h2 id="downloads-title">Get Universal Remote v0.7.0</h2>
+        <p id="suggestion">Choose your computer to highlight the right package. Verify every download against <code>SHA256SUMS.txt</code> before installing.</p>
+      </div>
+
+      <div class="picker">
+        <label>Platform and CPU
+          <select id="cpu">
+            <option value="">Choose your computer</option>
+            <option value="win">Windows · x64</option>
+            <option value="arm">Mac · Apple silicon</option>
+            <option value="intel">Mac · Intel (source build)</option>
+            <option value="other">Other or unknown</option>
+          </select>
+        </label>
+        <a class="btn-primary" id="recommended" hidden>Download</a>
+      </div>
+
+      <div class="dl-grid">
+        <a class="glass dl-card" id="windows" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-win-x64.msi">
+          <strong>Windows <span>↓</span></strong>
+          <small>x64 · Per-user MSI installer</small>
+          <span class="meta">54.0 MB · No publisher signature</span>
+        </a>
+        <a class="glass dl-card" id="mac" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-osx-arm64.dmg">
+          <strong>macOS <span>↓</span></strong>
+          <small>Apple silicon · DMG disk image</small>
+          <span class="meta">65.2 MB · Ad hoc integrity sign only</span>
+        </a>
+        <a class="glass dl-card" id="android" href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-android-test.apk">
+          <strong>Android APK <span>↓</span></strong>
+          <small>Kotlin / Compose · Direct Wi-Fi</small>
+          <span class="meta">12.3 MB · Debug-signed testing APK</span>
+        </a>
+      </div>
+
+      <div class="dl-note">
+        <span>Portable desktop archives:
+          <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-win-x64.zip">Windows ZIP</a> ·
+          <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/Universal-Remote-0.7.0-osx-arm64.tar.gz">Apple silicon TAR.GZ</a>
+        </span>
+        <a href="https://github.com/Piyushambhore/universal-remote/releases/download/v0.7.0/SHA256SUMS.txt">SHA-256 checksums ↗</a>
+        <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.0">Release notes ↗</a>
+      </div>
+      <p class="dl-fine">Preview builds do not have a trusted Windows publisher signature, Apple notarization, or Play Store release. Respect operating system warnings. No automatic discovery or background service is included.</p>
+    </section>
+
+    <section id="setup" class="band" aria-labelledby="setup-title">
+      <div class="section-head">
+        <div class="eyebrow">02 &nbsp;/&nbsp; Setup</div>
+        <h2 id="setup-title">Three steps to pair</h2>
+        <p>Select your phone and computer for tailored steps on the same private Wi-Fi network.</p>
+      </div>
+
+      <div class="route-controls">
+        <label>Phone
+          <select id="phone"><option>Android</option><option>iPhone</option></select>
+        </label>
+        <label>Computer
+          <select id="host"><option>Windows</option><option>macOS</option></select>
+        </label>
+      </div>
+      <h3 class="route-title" id="route">Android → Windows</h3>
+
+      <ol class="steps">
+        <li class="glass step">
+          <span class="step-num">STEP 01</span>
+          <h3>Install &amp; pick Wi-Fi</h3>
+          <p id="install">Open the x64 MSI and launch Universal Remote. Select your private Wi-Fi IPv4 address (not 127.0.0.1).</p>
+        </li>
+        <li class="glass step">
+          <span class="step-num">STEP 02</span>
+          <h3>Start pairing &amp; scan QR</h3>
+          <p id="browser">Keep Android app · direct Wi-Fi selected (no CA certificate needed). Click Start pairing and scan the v2 QR code inside Universal Remote on Android.</p>
+        </li>
+        <li class="glass step">
+          <span class="step-num">STEP 03</span>
+          <h3>Approve 6 digits</h3>
+          <p>Type the six digits shown on your phone into the visible desktop window within 45 seconds. Sessions last at most 15 minutes and stop when closed or minimized.</p>
+        </li>
+      </ol>
+
+      <div class="setup-links">
+        <a href="https://github.com/Piyushambhore/universal-remote/blob/main/SETUP.md">Full setup guide ↗</a>
+        <a href="https://github.com/Piyushambhore/universal-remote/blob/main/threat-model.md">Threat model ↗</a>
+      </div>
+    </section>
+
+    <section id="security" class="band" aria-labelledby="security-title">
+      <div class="section-head">
+        <div class="eyebrow">03 &nbsp;/&nbsp; Privacy &amp; security</div>
+        <h2 id="security-title">Local by design. Explicit every time.</h2>
+        <p>Universal Remote runs only between your unlocked computer and your phone on private Wi-Fi. There is no remote relay, no login account, and no unattended access.</p>
+      </div>
+
+      <div class="pillars">
+        <article class="glass pillar">
+          <h3>Pinned TLS, no CA install</h3>
+          <p>In direct Android mode, the desktop protects a per-host RSA-2048 identity (DPAPI + owner ACLs on Windows; 0700/0600 on macOS). The QR pins both the certificate DER and SPKI SHA-256 digests with strict SAN and expiry checks.</p>
+        </article>
+        <article class="glass pillar">
+          <h3>Private Wi-Fi &amp; consent only</h3>
+          <p>The host starts stopped, accepts private subnet peers only, requires a single-use 2-minute QR ticket, and blocks all actions until you type the phone's 6-digit code into the visible desktop window.</p>
+        </article>
+        <article class="glass pillar">
+          <h3>Narrow controls, no shell</h3>
+          <p>Only pointer move/click/scroll, plain text (≤ 80 chars, no controls), media keys, and Calculator launch are permitted over strict array messages. No screen sharing, clipboard, file transfer, or arbitrary commands.</p>
+        </article>
+        <article class="glass pillar">
+          <h3>No tracking or persistence</h3>
+          <p>No cookies, analytics, cloud storage, auto-start, or background services. Android requests only <code>INTERNET</code> and optional in-memory <code>CAMERA</code> for QR scanning, with backups and cleartext traffic disabled.</p>
+        </article>
+      </div>
+      <div class="setup-links">
+        <a href="/privacy.html">Read the privacy policy →</a>
+        <a href="https://github.com/Piyushambhore/universal-remote/blob/main/threat-model.md">Inspect threat model ↗</a>
+      </div>
+    </section>
+
+    <section id="compatibility" class="band" aria-labelledby="compat-title">
+      <div class="section-head">
+        <div class="eyebrow">04 &nbsp;/&nbsp; Compatibility</div>
+        <h2 id="compat-title">Supported routes &amp; honest test status</h2>
+        <p>Automated checks run on Windows, macOS, Ubuntu, and Android JVM/emulator. Physical device verification remains open for every route.</p>
+      </div>
+
+      <div class="table-wrap">
+        <table class="compat">
+          <thead>
+            <tr>
+              <th>Route</th>
+              <th>Transport</th>
+              <th>Automated coverage</th>
+              <th>Physical devices</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Android native → Windows x64</td>
+              <td>v2 QR-pinned TLS (no CA)</td>
+              <td>JVM TLS/pin tests, Windows MSI CI, emulator launch</td>
+              <td>Pending</td>
+            </tr>
+            <tr>
+              <td>Android native → macOS arm64</td>
+              <td>v2 QR-pinned TLS (no CA)</td>
+              <td>JVM TLS/pin tests, Swift adapter &amp; DMG CI</td>
+              <td>Pending</td>
+            </tr>
+            <tr>
+              <td>Android Chrome PWA → Windows / macOS</td>
+              <td>Trusted-HTTPS PFX + WSS</td>
+              <td>Chromium mobile Playwright + host self-tests</td>
+              <td>Pending</td>
+            </tr>
+            <tr>
+              <td>iPhone Safari PWA → Windows / macOS</td>
+              <td>Trusted-HTTPS PFX + WSS</td>
+              <td>WebKit mobile Playwright + host self-tests</td>
+              <td>Pending</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="history" class="band" aria-labelledby="history-title">
+      <div class="section-head">
+        <div class="eyebrow">05 &nbsp;/&nbsp; Version history</div>
+        <h2 id="history-title">Verified GitHub Releases</h2>
+      </div>
+      <div class="releases">
+        <article class="glass rel-card">
+          <div class="ver"><strong>v0.7.0</strong><span class="badge-teal">Latest preview</span></div>
+          <p>Native Kotlin/Compose Android testing APK with v2 QR-pinned TLS (no CA install), protected per-host identity, plus Windows MSI/ZIP and macOS DMG/TAR.GZ.</p>
+          <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.0">Release v0.7.0 ↗</a>
+        </article>
+        <article class="glass rel-card">
+          <div class="ver"><strong>v0.5.0</strong></div>
+          <p>Guided Avalonia desktop window, per-user Windows MSI, Apple silicon DMG, and trusted-HTTPS browser/iPhone PWA controller.</p>
+          <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0">Release v0.5.0 ↗</a>
+        </article>
+        <article class="glass rel-card">
+          <div class="ver"><strong>v0.1.0</strong></div>
+          <p>Initial terminal host and portable preview packages. Original tag, filenames, and checksums retained intact.</p>
+          <a href="https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0">Release v0.1.0 ↗</a>
+        </article>
+      </div>
+      <div class="setup-links">
+        <a href="https://github.com/Piyushambhore/universal-remote/releases">All GitHub releases ↗</a>
+      </div>
+    </section>
+
+    <section id="demo" class="band" aria-labelledby="demo-title">
+      <div class="demo-layout">
+        <div>
+          <div class="eyebrow">06 &nbsp;/&nbsp; Interactive simulation</div>
+          <h2 id="demo-title">Try the controls right here</h2>
+          <p>This sandbox runs strictly inside your browser page with zero network connections (<code>connect-src 'none'</code>). It previews the layout and gesture feel without pairing or touching any computer.</p>
+        </div>
+
+        <div class="glass" id="demo-panel" aria-label="Synthetic remote demo">
+          <div class="line"><strong>Practice remote</strong><span class="badge-teal">Demo only</span></div>
+          <p class="hint">Simulated desktop &nbsp;·&nbsp; No device connected</p>
+          <div id="display">
+            <div class="window">
+              <div class="line"><small>Sample notes</small><span id="count">0 clicks</span></div>
+              <div id="note">Hello from Universal Remote</div>
+            </div>
+            <div class="line status"><span id="play">Paused</span><span id="volume">Volume 50%</span></div>
+            <svg id="cursor" viewBox="0 0 28 30" width="24" aria-hidden="true"><path d="M3 2l22 14-10 2-4 10z" fill="#fff" stroke="#152343" stroke-width="2"/></svg>
+          </div>
+          <div class="line touch">
+            <div id="pad" tabindex="0" role="application" aria-label="Simulation trackpad. Drag or use arrow keys. Enter clicks."><span>Swipe to move</span><small>Tap to click</small></div>
+            <div class="scroll"><button id="up" aria-label="Scroll up">↑</button><button id="down" aria-label="Scroll down">↓</button></div>
+          </div>
+          <div class="line">
+            <button id="toggle">Play</button>
+            <button id="less" aria-label="Volume down">Vol −</button>
+            <button id="more" aria-label="Volume up">Vol +</button>
+            <button id="mute">Mute</button>
+          </div>
+          <div class="line"><input aria-label="Demo note" maxlength="32" placeholder="Try sample text" autocomplete="off" spellcheck="false"><button id="send">Send</button></div>
+          <div class="line"><button id="calc">Calculator</button><button id="reset">Reset demo</button></div>
+          <output aria-live="polite" id="message">Try the pad. Only the mock desktop changes.</output>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <span>Universal Remote &nbsp;·&nbsp; MIT License &nbsp;·&nbsp; v0.7.0</span>
+    <div class="foot-links">
+      <a href="/privacy.html">Privacy</a>
+      <a href="#security">Security</a>
+      <a href="#setup">Setup</a>
+      <a href="https://github.com/Piyushambhore/universal-remote/releases">Releases</a>
+      <a href="https://github.com/Piyushambhore/universal-remote">GitHub</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

@@ -6,6 +6,7 @@ const pad = el('pad');
 let x, y, playing, volume, muted, count, line, drag;
 const notes = ['Hello from Universal Remote', 'Try the play button', 'Ready for the next slide'];
 const say = message => el('message').textContent = message;
+
 function move(dx, dy) {
   x = Math.max(0, Math.min(92, x + dx));
   y = Math.max(0, Math.min(80, y + dy));
@@ -29,14 +30,15 @@ function reset() {
   input.value = '';
   el('count').textContent = '0 clicks';
   el('note').textContent = notes[line];
-  move(0,0);
+  move(0, 0);
   media();
   say('Try the pad. Only the mock desktop changes.');
 }
+
 pad.onpointerdown = e => {
   if (drag) return;
   pad.setPointerCapture(e.pointerId);
-  drag = {id:e.pointerId, x:e.clientX, y:e.clientY, travel:0};
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, travel: 0 };
 };
 pad.onpointermove = e => {
   if (e.pointerId !== drag?.id) return;
@@ -52,11 +54,12 @@ pad.onpointerup = e => {
 };
 pad.onpointercancel = pad.onlostpointercapture = () => { drag = null; };
 pad.onkeydown = e => {
-  const step = {ArrowUp:[0,-5], ArrowDown:[0,5], ArrowLeft:[-5,0], ArrowRight:[5,0]};
+  const step = { ArrowUp: [0, -5], ArrowDown: [0, 5], ArrowLeft: [-5, 0], ArrowRight: [5, 0] };
   if (e.key === 'Enter') clickPad();
-  if (Object.hasOwn(step,e.key)) { e.preventDefault(); move(...step[e.key]); }
+  if (Object.hasOwn(step, e.key)) { e.preventDefault(); move(...step[e.key]); }
 };
-for (const [key, step] of [['up',-1], ['down',1]]) {
+
+for (const [key, step] of [['up', -1], ['down', 1]]) {
   el(key).onclick = () => {
     line = (line + step + notes.length) % notes.length;
     el('note').textContent = notes[line];
@@ -65,7 +68,7 @@ for (const [key, step] of [['up',-1], ['down',1]]) {
 }
 el('toggle').onclick = () => { playing = !playing; media(); say('Simulated playback. No audio is played.'); };
 el('mute').onclick = () => { muted = !muted; media(); say('Demo volume only.'); };
-for (const [key, step] of [['less',-10], ['more',10]]) {
+for (const [key, step] of [['less', -10], ['more', 10]]) {
   el(key).onclick = () => {
     volume = Math.max(0, Math.min(100, volume + step));
     muted = false;
@@ -83,22 +86,27 @@ el('calc').onclick = () => {
   say('Mock Calculator. No app opened.');
 };
 el('reset').onclick = reset;
+
 function guide() {
   const phone = el('phone').value, host = el('host').value;
   el('route').textContent = phone + ' → ' + host;
-  el('install').textContent = host === 'Windows' ?
-    'Open the x64 MSI. Start Universal Remote from the Start menu.' :
-    'Mount the Apple silicon DMG. Drag Universal Remote to Applications. On Intel, build from source. Review Accessibility access. Respect Gatekeeper.';
-  el('mode').textContent = phone === 'Android' ?
-    'Choose your Wi-Fi IPv4 address. Keep Android app · direct Wi-Fi selected (no CA certificate needed). Select Start pairing.' :
-    'Choose your Wi-Fi IPv4 address. Select Browser / iPhone PWA · trusted HTTPS, enter the exact certificate name, select your local PFX and enter its password.';
-  el('browser').textContent = phone === 'Android' ?
-    'Install Universal-Remote-0.7.0-android-test.apk and scan the desktop v2 QR code inside the app (or use manual entry). Chrome PWA with trusted HTTPS also works.' :
-    'Open the desktop QR link in Safari. Choose Share → Add to Home Screen. Enter the desktop key if needed.';
+  el('install').textContent = host === 'Windows'
+    ? 'Open the x64 MSI and launch Universal Remote. Select your private Wi-Fi IPv4 address (not 127.0.0.1).'
+    : 'Mount the Apple silicon DMG and drag Universal Remote to Applications (Intel requires source build). Review Accessibility access and select your private Wi-Fi IPv4 address.';
+  el('browser').textContent = phone === 'Android'
+    ? 'Keep Android app · direct Wi-Fi selected (no CA certificate needed). Click Start pairing and scan the v2 QR code inside Universal Remote on Android. Chrome PWA with trusted HTTPS also works.'
+    : 'Switch to Browser / iPhone PWA · trusted HTTPS, enter your certificate name and local PFX, then open the QR link in Safari (Share → Add to Home Screen).';
 }
 el('phone').onchange = el('host').onchange = guide;
 reset();
 guide();
+
+function setHeroCta(href, label) {
+  const cta = el('hero-cta');
+  if (!cta) return;
+  cta.href = href;
+  cta.textContent = label;
+}
 
 function recommend() {
   const choice = el('cpu').value;
@@ -108,26 +116,40 @@ function recommend() {
   if (source) {
     link.href = source.href;
     link.textContent = choice === 'win' ? 'Download Windows MSI ↓' : 'Download Mac DMG ↓';
+    setHeroCta(source.href, link.textContent);
     el('host').value = choice === 'win' ? 'Windows' : 'macOS';
-  } else link.removeAttribute('href');
-  el('suggestion').textContent = (choice === 'intel' ? 'Intel Macs require a local source build.' :
-    choice === 'other' ? 'Check your CPU in system settings. Only Windows x64 and Apple silicon packages are published.' :
+  } else {
+    link.removeAttribute('href');
+    setHeroCta('#downloads', 'Download v0.7.0 ↓');
+  }
+  el('suggestion').textContent = (
+    choice === 'intel' ? 'Intel Macs require a local source build.' :
+    choice === 'other' ? 'Check your CPU in system settings. Only Windows x64, Apple silicon, and Android testing APK packages are published.' :
     source ? 'Confirm your desktop and CPU before installing.' :
-    'On a phone? Open this page on your computer to download its host.') +
-    ' Preview builds lack a trusted publisher signature. Verify SHA-256. Respect OS warnings.';
+    'Choose your computer to highlight the right package.'
+  ) + ' Verify SHA-256 before use. Respect OS warnings.';
   guide();
 }
 el('cpu').onchange = recommend;
+
 async function detect() {
   const ua = navigator.userAgent;
   const mobileMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
-  if (/iPhone|iPad/.test(ua) || mobileMac) el('phone').value = 'iPhone';
-  if (/Android|iPhone|iPad/.test(ua) || mobileMac) return recommend();
+  if (/iPhone|iPad/.test(ua) || mobileMac) {
+    el('phone').value = 'iPhone';
+    setHeroCta('#setup', 'Set up iPhone PWA →');
+    return recommend();
+  }
+  if (/Android/.test(ua)) {
+    el('phone').value = 'Android';
+    setHeroCta(el('android').href, 'Download Android APK ↓');
+    return recommend();
+  }
   if (/Macintosh/.test(ua)) el('host').value = 'macOS';
   let arch = {};
   try {
-    arch = await navigator.userAgentData?.getHighEntropyValues(['architecture','bitness']) || {};
-  } catch { /* The manual CPU choice remains available. */ }
+    arch = await navigator.userAgentData?.getHighEntropyValues(['architecture', 'bitness']) || {};
+  } catch { /* Manual CPU choice remains available. */ }
   if (el('cpu').value) return;
   if (/Windows/.test(ua) && arch.architecture === 'x86' && arch.bitness === '64') el('cpu').value = 'win';
   if (/Macintosh/.test(ua) && arch.architecture === 'arm') el('cpu').value = 'arm';
