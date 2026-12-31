@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -32,6 +34,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,12 +43,14 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -52,21 +58,24 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import kotlin.math.roundToInt
+import kotlin.math.abs
 import kotlin.math.sign
 
-private val BgDark = Color(0xFF091222)
-private val CardDark = Color(0xFF14243D)
-private val ButtonDark = Color(0xFF243958)
+private val BgDark = Color(0xFF070D18)
+private val CardDark = Color(0xFF12223B)
+private val CardBorder = Color(0xFF284166)
+private val ButtonDark = Color(0xFF203554)
 private val AccentBlue = Color(0xFF8EC8FF)
-private val StatusTeal = Color(0xFF83E8DB)
+private val StatusTeal = Color(0xFF79F0DF)
 private val TextLight = Color(0xFFF4F7FF)
-private val TextMuted = Color(0xFFC7D8EF)
-private val DangerRed = Color(0xFFFF8F8F)
+private val TextMuted = Color(0xFFB3C5DF)
+private val DangerRed = Color(0xFFFF9AA2)
+private val DangerBg = Color(0xFF462330)
 
 class MainActivity : ComponentActivity() {
     private val remoteClient = RemoteClient()
@@ -79,7 +88,7 @@ class MainActivity : ComponentActivity() {
                     background = BgDark,
                     surface = CardDark,
                     primary = AccentBlue,
-                    onPrimary = Color(0xFF08152A),
+                    onPrimary = Color(0xFF061327),
                     onBackground = TextLight,
                     onSurface = TextLight
                 )
@@ -93,7 +102,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Never keep a control session alive in the background.
         remoteClient.disconnect("App backgrounded. Pair again for a fresh session.")
     }
 
@@ -118,7 +126,7 @@ private fun UniversalRemoteApp(client: RemoteClient) {
             localError = ""
             scanning = true
         } else {
-            localError = "Camera permission denied. Use manual pairing details from your desktop instead."
+            localError = "Camera permission denied. Enable it in Settings or use manual details below."
         }
     }
 
@@ -142,9 +150,14 @@ private fun UniversalRemoteApp(client: RemoteClient) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF0C1830), BgDark)
+                )
+            )
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         HeaderRow(state)
 
@@ -189,33 +202,34 @@ private fun UniversalRemoteApp(client: RemoteClient) {
                 SecondaryButton("Cancel") { client.disconnect("Pairing cancelled.") }
             }
             is SessionState.Verify -> CardContainer {
-                Text("Check your desktop", color = TextLight, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text("Approve on your desktop", color = TextLight, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Type these six digits on your computer within 45 seconds to approve this session.",
+                    "Type this 6-digit code into your visible desktop window within 45 seconds.",
                     color = TextMuted,
                     fontSize = 14.sp
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(BgDark)
-                        .padding(vertical = 20.dp),
+                        .border(1.dp, CardBorder, RoundedCornerShape(16.dp))
+                        .padding(vertical = 22.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = current.digits,
                         color = StatusTeal,
-                        fontSize = 38.sp,
+                        fontSize = 40.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 6.sp,
+                        letterSpacing = 7.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
                 Text(
                     "Host: ${current.origin}\nFingerprint: ${current.shortFingerprint}",
                     color = TextMuted,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     fontFamily = FontFamily.Monospace
                 )
                 SecondaryButton("Cancel") { client.disconnect("Approval cancelled.") }
@@ -224,22 +238,22 @@ private fun UniversalRemoteApp(client: RemoteClient) {
         }
 
         Text(
-            text = "Private Wi-Fi only · Pinned TLS · 15 min maximum · No background persistence",
+            text = "Private Wi-Fi only · Pinned TLS · 15 min max · No background persistence",
             color = TextMuted,
             fontSize = 11.sp,
             textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
         )
     }
 }
 
 @Composable
 private fun HeaderRow(state: SessionState) {
-    val (badgeText, badgeColor) = when (state) {
-        is SessionState.Offline -> "Offline" to TextMuted
-        is SessionState.Pairing -> "Pairing" to AccentBlue
-        is SessionState.Verify -> "Verify" to AccentBlue
-        is SessionState.Connected -> "Connected" to StatusTeal
+    val (badgeText, badgeColor, dotColor) = when (state) {
+        is SessionState.Offline -> Triple("Offline", TextMuted, Color(0xFF6B81A3))
+        is SessionState.Pairing -> Triple("Pairing", AccentBlue, AccentBlue)
+        is SessionState.Verify -> Triple("Verify", Color(0xFFFFD88E), Color(0xFFFFD88E))
+        is SessionState.Connected -> Triple("Live", StatusTeal, StatusTeal)
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -248,19 +262,23 @@ private fun HeaderRow(state: SessionState) {
         Image(
             painter = painterResource(id = R.drawable.ic_brand),
             contentDescription = null,
-            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text("Universal Remote", color = TextLight, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            Text("ANDROID  /  0.7.0 PREVIEW", color = TextMuted, fontSize = 11.sp)
+            Text("Universal Remote", color = TextLight, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("ANDROID  ·  0.7.1 PREVIEW", color = TextMuted, fontSize = 11.sp)
         }
-        Box(
+        Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(99.dp))
                 .background(CardDark)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .border(1.dp, CardBorder, RoundedCornerShape(99.dp))
+                .padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
             Text(badgeText, color = badgeColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
@@ -281,11 +299,11 @@ private fun OfflineScreen(
     var ticket by remember { mutableStateOf("") }
 
     CardContainer {
-        Text("Pair a desktop", color = TextLight, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text("Pair with your desktop", color = TextLight, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Connect on the same private Wi-Fi. No CA certificate install needed: this app pins strictly to your host's QR identity.",
+            "Open Universal Remote on your computer over the same private Wi-Fi, then scan its QR code. No CA certificate install needed.",
             color = TextMuted,
-            fontSize = 14.sp
+            fontSize = 13.5.sp
         )
         StyledField(
             value = deviceLabel,
@@ -293,13 +311,25 @@ private fun OfflineScreen(
             label = "Device name (1–24 ASCII chars)"
         )
         PrimaryButton("Scan desktop QR code", onScanClick)
+        if (notice.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(DangerBg)
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                Text(notice, color = DangerRed, fontSize = 12.5.sp)
+            }
+        }
         TextButton(
             onClick = { showManual = !showManual },
             modifier = Modifier.align(Alignment.CenterHorizontally)
         ) {
             Text(
-                if (showManual) "Hide manual entry" else "Enter pairing details manually",
-                color = AccentBlue
+                if (showManual) "Hide manual fallback" else "Can't scan? Manual fallback",
+                color = AccentBlue,
+                fontSize = 13.sp
             )
         }
         if (showManual) {
@@ -317,86 +347,100 @@ private fun OfflineScreen(
                 if (ok) ticket = ""
             }
         }
-        if (notice.isNotEmpty()) {
-            Text(notice, color = DangerRed, fontSize = 13.sp)
-        }
     }
 }
 
 @Composable
 private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient) {
     var textInput by remember { mutableStateOf("") }
+    val sensitivity = remember { mutableFloatStateOf(1.5f) }
+    val scrollAccum = remember { mutableFloatStateOf(0f) }
     val minutes = state.secondsLeft / 60
     val seconds = state.secondsLeft % 60
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(CardDark)
+            .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column {
-            Text(state.platform, color = TextLight, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(state.platform, color = TextLight, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Pin: ${state.shortFingerprint}",
+                "Pin ${state.shortFingerprint}",
                 color = TextMuted,
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
                 fontFamily = FontFamily.Monospace
             )
         }
-        Text(
-            text = "%d:%02d left".format(minutes, seconds),
-            color = StatusTeal,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace
-        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color(0xFF0C383F))
+                .padding(horizontal = 11.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = "%d:%02d left".format(minutes, seconds),
+                color = StatusTeal,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace
+            )
+        }
     }
 
     if ("pointer" in state.capabilities) {
         CardContainer {
             Row(
-                modifier = Modifier.fillMaxWidth().height(180.dp),
+                modifier = Modifier.fillMaxWidth().height(276.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val lastMoveMs = remember { androidx.compose.runtime.mutableLongStateOf(0L) }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(BgDark)
-                        .border(1.dp, Color(0xFF2B4670), RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFF162B4D), BgDark)
+                            )
+                        )
+                        .border(1.dp, Color(0xFF2F4E7B), RoundedCornerShape(16.dp))
                         .pointerInput(Unit) {
                             detectTapGestures { client.sendClick() }
                         }
                         .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
+                            detectDragGestures(
+                                onDragEnd = { client.flushPendingMoves(SystemClock.elapsedRealtime()) },
+                                onDragCancel = { client.flushPendingMoves(SystemClock.elapsedRealtime()) }
+                            ) { change, dragAmount ->
                                 change.consume()
-                                val now = SystemClock.elapsedRealtime()
-                                if (now - lastMoveMs.longValue < 28L) return@detectDragGestures
-                                val dx = (dragAmount.x * 1.5f).roundToInt().coerceIn(-100, 100)
-                                val dy = (dragAmount.y * 1.5f).roundToInt().coerceIn(-100, 100)
-                                if (dx != 0 || dy != 0) {
-                                    client.sendMove(dx, dy)
-                                    lastMoveMs.longValue = now
-                                }
+                                client.onMoveSample(
+                                    rawDx = dragAmount.x,
+                                    rawDy = dragAmount.y,
+                                    sensitivity = sensitivity.floatValue,
+                                    nowMs = SystemClock.elapsedRealtime()
+                                )
                             }
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Swipe to move", color = TextLight, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("Tap to click", color = TextMuted, fontSize = 12.sp)
+                        Text("Swipe to move", color = TextLight, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text("Tap anywhere to click", color = TextMuted, fontSize = 12.sp)
                     }
                 }
-                val scrollAccum = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .width(68.dp)
+                        .width(64.dp)
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(BgDark)
-                        .border(1.dp, Color(0xFF2B4670), RoundedCornerShape(14.dp))
+                        .border(1.dp, CardBorder, RoundedCornerShape(16.dp))
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragEnd = { scrollAccum.floatValue = 0f },
@@ -404,7 +448,7 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
                             ) { change, dragAmount ->
                                 change.consume()
                                 scrollAccum.floatValue += dragAmount.y
-                                if (kotlin.math.abs(scrollAccum.floatValue) >= 24f) {
+                                if (abs(scrollAccum.floatValue) >= 22f) {
                                     client.sendScroll((-scrollAccum.floatValue).sign.toInt())
                                     scrollAccum.floatValue = 0f
                                 }
@@ -412,20 +456,54 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("↑\nScroll\n↓", color = TextMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                    Text("↑\n\nScroll\n\n↓", color = TextMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
             }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                SecondaryButton("Click", Modifier.weight(1f)) { client.sendClick() }
+                Button(
+                    onClick = { client.sendClick() },
+                    modifier = Modifier.weight(1.6f).height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF061327))
+                ) {
+                    Text("Left click", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
                 SecondaryButton("Scroll ↑", Modifier.weight(1f)) { client.sendScroll(1) }
                 SecondaryButton("Scroll ↓", Modifier.weight(1f)) { client.sendScroll(-1) }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Pointer speed", color = TextMuted, fontSize = 12.sp)
+                    Text(
+                        "%.1f×".format(sensitivity.floatValue),
+                        color = StatusTeal,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Slider(
+                    value = sensitivity.floatValue,
+                    onValueChange = { sensitivity.floatValue = it },
+                    valueRange = 0.5f..3.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = StatusTeal,
+                        activeTrackColor = AccentBlue,
+                        inactiveTrackColor = ButtonDark
+                    )
+                )
             }
         }
     }
 
     if ("text" in state.capabilities) {
         CardContainer {
-            Text("Type in focused app", color = TextMuted, fontSize = 13.sp)
+            Text("Type in focused app", color = TextMuted, fontSize = 12.5.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = textInput,
@@ -435,7 +513,7 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
                     modifier = Modifier.weight(1f),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = AccentBlue,
-                        unfocusedBorderColor = ButtonDark,
+                        unfocusedBorderColor = CardBorder,
                         focusedTextColor = TextLight,
                         unfocusedTextColor = TextLight
                     )
@@ -446,14 +524,11 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
                             textInput = ""
                         }
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AccentBlue,
-                        contentColor = Color(0xFF08152A)
-                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF061327)),
                     modifier = Modifier.height(52.dp)
                 ) {
-                    Text("Send", fontWeight = FontWeight.SemiBold)
+                    Text("Send", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -462,10 +537,10 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
     if ("media" in state.capabilities) {
         CardContainer {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                SecondaryButton("Play/Pause", Modifier.weight(1.2f)) { client.sendMedia("toggle") }
-                SecondaryButton("Vol −", Modifier.weight(1f)) { client.sendMedia("down") }
-                SecondaryButton("Vol +", Modifier.weight(1f)) { client.sendMedia("up") }
-                SecondaryButton("Mute", Modifier.weight(1f)) { client.sendMedia("mute") }
+                SecondaryButton("Play/Pause", Modifier.weight(1.3f)) { client.sendMedia("toggle") }
+                SecondaryButton("Vol −", Modifier.weight(0.95f)) { client.sendMedia("down") }
+                SecondaryButton("Vol +", Modifier.weight(0.95f)) { client.sendMedia("up") }
+                SecondaryButton("Mute", Modifier.weight(0.95f)) { client.sendMedia("mute") }
             }
         }
     }
@@ -482,20 +557,21 @@ private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient)
         onClick = { client.disconnect("Disconnected.") },
         modifier = Modifier.fillMaxWidth().height(48.dp),
         shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF472531), contentColor = DangerRed)
+        colors = ButtonDefaults.buttonColors(containerColor = DangerBg, contentColor = DangerRed)
     ) {
         Text("Disconnect", fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-private fun CardContainer(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+private fun CardContainer(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(CardDark)
-            .padding(18.dp),
+            .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp),
         content = content
     )
@@ -505,11 +581,11 @@ private fun CardContainer(content: @Composable androidx.compose.foundation.layou
 private fun PrimaryButton(label: String, onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(48.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF08152A))
+        modifier = Modifier.fillMaxWidth().height(50.dp),
+        shape = RoundedCornerShape(13.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF061327))
     ) {
-        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        Text(label, fontWeight = FontWeight.Bold, fontSize = 15.sp)
     }
 }
 
@@ -518,7 +594,7 @@ private fun SecondaryButton(label: String, modifier: Modifier = Modifier.fillMax
     Button(
         onClick = onClick,
         modifier = modifier.height(44.dp),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(11.dp),
         colors = ButtonDefaults.buttonColors(containerColor = ButtonDark, contentColor = TextLight)
     ) {
         Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -537,11 +613,11 @@ private fun StyledField(
         onValueChange = onValueChange,
         label = { Text(label, fontSize = 12.sp) },
         singleLine = true,
-        visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         modifier = Modifier.fillMaxWidth(),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = AccentBlue,
-            unfocusedBorderColor = ButtonDark,
+            unfocusedBorderColor = CardBorder,
             focusedLabelColor = AccentBlue,
             unfocusedLabelColor = TextMuted,
             focusedTextColor = TextLight,

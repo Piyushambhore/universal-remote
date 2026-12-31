@@ -1,17 +1,20 @@
-# Universal Remote v0.7.0 · Desktop + native Android preview
+# Universal Remote v0.7.1 · Latency & UI polish preview
 
-[Live simulation](https://universal-remote.pages.dev/) · [Setup guide](https://github.com/Piyushambhore/universal-remote/blob/v0.7.0/SETUP.md) · [Previous v0.5.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0) · [Original v0.1.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0)
+[Live simulation](https://universal-remote.pages.dev/) · [Setup guide](https://github.com/Piyushambhore/universal-remote/blob/v0.7.1/SETUP.md) · [Previous v0.7.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.0) · [v0.5.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0) · [v0.1.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0)
 
-Adds a **native Kotlin / Jetpack Compose Android testing APK** (`Universal-Remote-0.7.0-android-test.apk`) for same-Wi-Fi pairing **without installing any CA certificate**. The host generates a protected per-host TLS identity (DPAPI + owner ACLs on Windows, `0700`/`0600` on macOS) and encodes the endpoint, SPKI SHA-256 pin, certificate DER SHA-256 pin, short-lived one-time ticket and expiry in a v2 QR code.
+Fixes Windows per-host identity export (`X509KeyStorageFlags.Exportable`), eliminates pointer movement lag on Android, and polishes the Midnight Glass UI on both Android and desktop.
 
-The Windows x64 MSI/ZIP, Apple silicon DMG/TAR.GZ, macOS Swift adapter and trusted-HTTPS browser/iPhone PWA path are all preserved.
+## Key fixes in v0.7.1
 
-Verify every download against `SHA256SUMS.txt` before use.
+- **Windows per-host identity fix:** Re-imports newly generated self-signed RSA-2048 certificates with `X509KeyStorageFlags.Exportable` so DPAPI-protected storage works reliably on Windows. Adds isolated persistence, reload, rotation, corruption-recovery, and wrong-IP SAN regression tests.
+- **Smart Wi-Fi default & clear errors:** Desktop window selects the active private Wi-Fi IPv4 address by default (not `127.0.0.1`), puts the QR inside a crisp white quiet zone, tucks manual fallback details inside an expander, and shows mode-specific error messages.
+- **Responsive pointer tracking:** Replaces v0.7.0's dropping 28 ms throttle with a bounded `O(1)` `MoveCoalescer` (zero dropped touch deltas, 22 ms pacing safely under the host's 50 msg/s limit, ordering barriers flushing pending motion before click/scroll/text/media/launch/release) and `TCP_NODELAY` on the pinned TLS socket.
+- **UI polish:** Larger trackpad (`276 dp`), live **Pointer speed** slider (`0.5×`–`3.0×`), dedicated **Left click** button, refined Midnight Glass layout on both Android and Windows with zero heavy animations.
 
-## Signing and verification limits
+## Verification & limits
 
-- The desktop builds have no trusted publisher signature or Apple notarization.
-- The Android APK is a **debug-signed testing APK** built in CI with an ephemeral runner debug key (no private signing key is committed or published, no Play Store release or production signing claim). Respect OS warnings.
-- Physical Android, iPhone, Windows and macOS device combinations remain unverified. Automated tests use synthetic inputs, loopback/in-process TLS fixtures, wrong-pin/MITM/expired/SAN-mismatch tests and disposable CI runners.
-
-Keep both endpoints in sight. Approved input affects any focused app. There is no screen sharing, file transfer, clipboard, arbitrary command endpoint, power control, automatic startup, relay or public control service.
+- Verify every download against `SHA256SUMS.txt`.
+- Desktop builds have no trusted publisher signature or Apple notarization.
+- `Universal-Remote-0.7.1-android-test.apk` is a CI debug-signed testing APK (no Play Store release, no private signing keys committed or published).
+- Automated CI validates Windows MSI clean/upgrade/uninstall, macOS DMG/Swift adapter, Playwright Chromium/WebKit tests, Android JVM/TLS/coalescing tests, and lint.
+- Real-device Android → Windows pairing was reported working on the local v0.7.0 hotfix build; physical re-verification of v0.7.1 across all phone/desktop combinations remains open.

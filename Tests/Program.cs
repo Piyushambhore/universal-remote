@@ -59,6 +59,7 @@ Assert(Wire.ReadCommand("[1,3,\"move\",100,-100]"u8.ToArray(), 3) == new Command
 using var id1 = HostIdentity.CreateEphemeral(IPAddress.Parse("192.168.1.2"));
 using var id2 = HostIdentity.CreateEphemeral(IPAddress.Parse("192.168.1.2"));
 Assert(id1.CertPinBase64Url.Length == 43 && id1.SpkiPinBase64Url.Length == 43, "pin lengths");
+Assert(id1.Certificate.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx).Length > 0, "fresh host private key can be exported for protected identity storage");
 Assert(id1.CertPinBase64Url != id2.CertPinBase64Url && id1.SpkiPinBase64Url != id2.SpkiPinBase64Url, "distinct identities");
 Assert(id1.Certificate.MatchesHostname("192.168.1.2", allowWildcards: false, allowCommonName: false), "id san match");
 Assert(!id1.Certificate.MatchesHostname("192.168.1.3", allowWildcards: false, allowCommonName: false), "id san mismatch");
@@ -68,7 +69,46 @@ Assert(v2Qr.StartsWith("ur://pair?v=2&u=https%3A%2F%2F192.168.1.2%3A8443&", Stri
 Reject(() => PairQr.EncodeV2("http://192.168.1.2:8443", id1.SpkiPinBase64Url, id1.CertPinBase64Url, new string('A', 22), 1800000000), "http v2 qr");
 Reject(() => PairQr.EncodeV2("https://192.168.1.2:8443", "short", id1.CertPinBase64Url, new string('A', 22), 1800000000), "bad spki pin");
 Reject(() => PairQr.EncodeV2("https://192.168.1.2:8443", id1.SpkiPinBase64Url, id1.CertPinBase64Url, "bad", 1800000000), "bad ticket");
-Console.WriteLine($"PASS {count} protocol, address, session, identity, QR and rate checks");
+
+// Isolated persistence, reload, rotation, corruption recovery, and wrong-IP tests.
+var tempIdDir = Path.Combine(Path.GetTempPath(), "ur-id-test-" + Guid.NewGuid().ToString("N"));
+try
+{
+    var ipA = IPAddress.Parse("192.168.1.10");
+    var ipB = IPAddress.Parse("192.168.1.11");
+    using (var created = HostIdentity.LoadOrCreateIn(tempIdDir, ipA))
+    using (var reloaded = HostIdentity.LoadOrCreateIn(tempIdDir, ipA))
+    {
+        Assert(created.CertPinBase64Url == reloaded.CertPinBase64Url &&
+               created.SpkiPinBase64Url == reloaded.SpkiPinBase64Url, "identity persists and reloads identically");
+        using (var rotated = HostIdentity.LoadOrCreateIn(tempIdDir, ipA, rotate: true))
+        {
+            Assert(rotated.CertPinBase64Url != created.CertPinBase64Url, "identity rotation creates distinct cert");
+            using var afterRotate = HostIdentity.LoadOrCreateIn(tempIdDir, ipA);
+            Assert(afterRotate.CertPinBase64Url == rotated.CertPinBase64Url, "rotated identity persists");
+        }
+        using (var otherIp = HostIdentity.LoadOrCreateIn(tempIdDir, ipB))
+        {
+            Assert(otherIp.CertPinBase64Url != created.CertPinBase64Url &&
+                   otherIp.Certificate.MatchesHostname("192.168.1.11", allowWildcards: false, allowCommonName: false) &&
+                   !otherIp.Certificate.MatchesHostname("192.168.1.10", allowWildcards: false, allowCommonName: false),
+                "distinct IP gets distinct SAN-matched identity");
+        }
+    }
+    var fileA = Path.Combine(tempIdDir, "host-192-168-1-10.bin");
+    File.WriteAllBytes(fileA, [1, 2, 3, 4]);
+    using (var recovered = HostIdentity.LoadOrCreateIn(tempIdDir, ipA))
+    {
+        Assert(recovered.Certificate.MatchesHostname("192.168.1.10", allowWildcards: false, allowCommonName: false),
+            "corrupt identity recovers safely");
+    }
+}
+finally
+{
+    if (Directory.Exists(tempIdDir)) Directory.Delete(tempIdDir, recursive: true);
+}
+
+Console.WriteLine($"PASS {count} protocol, address, session, identity, persistence, QR and rate checks");
 await Smoke.Run(approve: false);
 await Smoke.Run(revoke: true);
 await Smoke.RunV2Pinned();

@@ -28,6 +28,7 @@ class RemoteClient(
 
     private val lock = Any()
     private val machine = ProtocolStateMachine()
+    private val moveCoalescer = MoveCoalescer()
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "ur-heartbeat").apply { isDaemon = true }
     }
@@ -74,18 +75,43 @@ class RemoteClient(
         }
     }
 
+    fun onMoveSample(rawDx: Float, rawDy: Float, sensitivity: Float, nowMs: Long = System.nanoTime() / 1_000_000L): Boolean {
+        synchronized(lock) {
+            if (activeSocket == null || machine.phase != ProtocolStateMachine.Phase.CONNECTED ||
+                "pointer" !in machine.capabilities
+            ) return false
+            moveCoalescer.accumulate(rawDx, rawDy, sensitivity)
+            val frame = moveCoalescer.flushIfDue(nowMs) ?: return false
+            return dispatchMoveLocked(frame.first, frame.second)
+        }
+    }
+
+    fun flushPendingMoves(nowMs: Long = System.nanoTime() / 1_000_000L): Boolean {
+        synchronized(lock) {
+            if (activeSocket == null || machine.phase != ProtocolStateMachine.Phase.CONNECTED ||
+                "pointer" !in machine.capabilities
+            ) return false
+            val frames = moveCoalescer.flushBarrier(nowMs)
+            var ok = true
+            for ((dx, dy) in frames) {
+                if (!dispatchMoveLocked(dx, dy)) { ok = false; break }
+            }
+            return ok
+        }
+    }
+
     fun sendMove(dx: Int, dy: Int): Boolean =
-        sendCommandIfCapable("pointer") { seq -> WireProtocol.encodeMove(seq, dx, dy) }
+        sendCommandIfCapable("pointer", flushMoves = false) { seq -> WireProtocol.encodeMove(seq, dx, dy) }
 
     fun sendClick(): Boolean =
-        sendCommandIfCapable("pointer") { seq -> WireProtocol.encodeClick(seq) }
+        sendCommandIfCapable("pointer", flushMoves = true) { seq -> WireProtocol.encodeClick(seq) }
 
     fun sendScroll(delta: Int): Boolean =
-        sendCommandIfCapable("pointer") { seq -> WireProtocol.encodeScroll(seq, delta) }
+        sendCommandIfCapable("pointer", flushMoves = true) { seq -> WireProtocol.encodeScroll(seq, delta) }
 
     fun sendText(text: String): Boolean {
         return try {
-            sendCommandIfCapable("text") { seq -> WireProtocol.encodeText(seq, text) }
+            sendCommandIfCapable("text", flushMoves = true) { seq -> WireProtocol.encodeText(seq, text) }
         } catch (e: IllegalArgumentException) {
             setConnectedNotice(e.message ?: "Invalid text.")
             false
@@ -93,10 +119,10 @@ class RemoteClient(
     }
 
     fun sendMedia(action: String): Boolean =
-        sendCommandIfCapable("media") { seq -> WireProtocol.encodeMedia(seq, action) }
+        sendCommandIfCapable("media", flushMoves = true) { seq -> WireProtocol.encodeMedia(seq, action) }
 
     fun launchCalculator(): Boolean =
-        sendCommandIfCapable("calculator") { seq -> WireProtocol.encodeLaunchCalculator(seq) }
+        sendCommandIfCapable("calculator", flushMoves = true) { seq -> WireProtocol.encodeLaunchCalculator(seq) }
 
     fun disconnect(message: String = "Disconnected. Pair again for a new session.") {
         synchronized(lock) {
@@ -118,11 +144,32 @@ class RemoteClient(
         scheduler.shutdownNow()
     }
 
-    private fun sendCommandIfCapable(cap: String, builder: (Int) -> String): Boolean {
+    private fun dispatchMoveLocked(dx: Int, dy: Int): Boolean {
+        val ws = activeSocket ?: return false
+        val json = machine.nextCommand { seq -> WireProtocol.encodeMove(seq, dx, dy) }
+        val frameBytes = json.toByteArray(StandardCharsets.UTF_8).size
+        if (ws.queueSize() + frameBytes > WireProtocol.MAX_OUTBOUND_QUEUE_BYTES) {
+            disconnectInternal("Connection queue overflow. Pair again.")
+            return false
+        }
+        val sent = ws.send(json)
+        if (!sent) {
+            disconnectInternal("Connection interrupted. Pair again.")
+            return false
+        }
+        return true
+    }
+
+    private fun sendCommandIfCapable(cap: String, flushMoves: Boolean, builder: (Int) -> String): Boolean {
         synchronized(lock) {
             val ws = activeSocket ?: return false
             if (machine.phase != ProtocolStateMachine.Phase.CONNECTED || cap !in machine.capabilities) {
                 return false
+            }
+            if (flushMoves && "pointer" in machine.capabilities) {
+                for ((dx, dy) in moveCoalescer.flushBarrier(System.nanoTime() / 1_000_000L)) {
+                    if (!dispatchMoveLocked(dx, dy)) return false
+                }
             }
             val json = machine.nextCommand(builder)
             val frameBytes = json.toByteArray(StandardCharsets.UTF_8).size
@@ -174,6 +221,7 @@ class RemoteClient(
         activeSocket = null
         activeClient = null
         activePayload = null
+        moveCoalescer.reset()
         machine.reset()
 
         try {

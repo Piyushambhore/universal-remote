@@ -3,7 +3,9 @@ package io.github.piyushambhore.universalremote
 import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import java.net.InetAddress
 import java.net.Proxy
+import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -14,6 +16,8 @@ import java.util.Date
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -37,7 +41,7 @@ object PinnedTls {
         val verifier = createHostnameVerifier(payload)
 
         return OkHttpClient.Builder()
-            .sslSocketFactory(sslContext.socketFactory, trustManager)
+            .sslSocketFactory(TcpNoDelaySslSocketFactory(sslContext.socketFactory), trustManager)
             .hostnameVerifier(verifier)
             .connectionSpecs(listOf(ConnectionSpec.RESTRICTED_TLS, ConnectionSpec.MODERN_TLS))
             .protocols(listOf(Protocol.HTTP_1_1))
@@ -132,5 +136,25 @@ object PinnedTls {
             }
         }
         return false
+    }
+
+    private class TcpNoDelaySslSocketFactory(
+        private val delegate: SSLSocketFactory
+    ) : SSLSocketFactory() {
+        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+        private fun tune(s: Socket): Socket {
+            if (s is SSLSocket) s.tcpNoDelay = true
+            return s
+        }
+        override fun createSocket(): Socket = tune(delegate.createSocket())
+        override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+            tune(delegate.createSocket(s, host, port, autoClose))
+        override fun createSocket(host: String, port: Int): Socket = tune(delegate.createSocket(host, port))
+        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+            tune(delegate.createSocket(host, port, localHost, localPort))
+        override fun createSocket(host: InetAddress, port: Int): Socket = tune(delegate.createSocket(host, port))
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+            tune(delegate.createSocket(address, port, localAddress, localPort))
     }
 }

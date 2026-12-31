@@ -38,12 +38,14 @@ public sealed class HostIdentity : IDisposable
         return new HostIdentity(cert, address);
     }
 
-    public static HostIdentity LoadOrCreate(IPAddress address, bool rotate = false)
+    public static HostIdentity LoadOrCreate(IPAddress address, bool rotate = false) =>
+        LoadOrCreateIn(IdentityDirectory(), address, rotate);
+
+    public static HostIdentity LoadOrCreateIn(string dir, IPAddress address, bool rotate = false)
     {
         if (!Binding.Private(address) && !address.Equals(IPAddress.Loopback))
             throw new ArgumentException("Identity requires a private IPv4 or loopback address.");
 
-        string dir = IdentityDirectory();
         string safeIp = address.ToString().Replace('.', '-');
         string file = Path.Combine(dir, $"host-{safeIp}.bin");
 
@@ -97,7 +99,7 @@ public sealed class HostIdentity : IDisposable
         var now = DateTimeOffset.UtcNow;
         using var selfSigned = req.CreateSelfSigned(now.AddMinutes(-5), now.Add(validFor));
         // Re-import through PKCS#12 so Kestrel on Windows has an exportable private key handle.
-        return X509CertificateLoader.LoadPkcs12(selfSigned.Export(X509ContentType.Pfx), null);
+        return X509CertificateLoader.LoadPkcs12(selfSigned.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.Exportable);
     }
 
     static bool MatchesIdentityRequirements(X509Certificate2 cert, IPAddress address)

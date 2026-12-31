@@ -4,7 +4,6 @@ permissions:
   contents: read
 jobs:
   desktop:
-    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +33,6 @@ jobs:
             dist/SHA256WIN.txt
             dist/SHA256MAC.txt
   controller:
-    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +45,6 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - run: npm test
   android:
-    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,13 +61,13 @@ jobs:
         run: |
           gradle -p android testDebugUnitTest lintDebug assembleDebug --no-daemon
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/Universal-Remote-0.7.0-android-test.apk
-          (cd dist && sha256sum Universal-Remote-0.7.0-android-test.apk | tee SHA256ANDROID.txt)
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/Universal-Remote-0.7.1-android-test.apk
+          (cd dist && sha256sum Universal-Remote-0.7.1-android-test.apk | tee SHA256ANDROID.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: preview-Android
           path: |
-            dist/Universal-Remote-0.7.0-android-test.apk
+            dist/Universal-Remote-0.7.1-android-test.apk
             dist/SHA256ANDROID.txt
   verify-release:
     if: github.repository == 'Piyushambhore/universal-remote' && github.event_name != 'pull_request'
@@ -104,10 +101,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/publish-05.sh
-  publish-07:
-    if: github.repository == 'Piyushambhore/universal-remote' && github.ref == 'refs/tags/v0.7.0' && github.event_name == 'push'
+  publish-071:
+    if: github.repository == 'Piyushambhore/universal-remote' && github.ref == 'refs/tags/v0.7.1' && github.event_name == 'push'
     needs: [verify-release]
-    concurrency: publish-universal-remote-07
+    concurrency: publish-universal-remote-071
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -123,4 +120,4 @@ jobs:
       - name: Publish once and verify desktop and Android assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash ci/publish-07.sh
+        run: bash ci/publish-071.sh

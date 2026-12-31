@@ -32,7 +32,7 @@ check_app() {
   "$1/Contents/MacOS/UniversalRemote" --self-test
 }
 check_app "$folder"
-base="Universal-Remote-0.7.0-$rid"
+base="Universal-Remote-0.7.1-$rid"
 tar -C "$work/image" -czf "dist/$base.tar.gz" "$app"
 mkdir "$work/extracted"
 tar -C "$work/extracted" -xzf "dist/$base.tar.gz"
