@@ -1,0 +1,137 @@
+name: Microsoft Store MSIX release
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify and print commands without calling Partner Center
+        type: boolean
+        default: true
+      version:
+        description: Optional X.Y.Z version to test (defaults to csproj version)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msstore-9P23PZTNDNS8
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    if: github.repository == 'Piyushambhore/universal-remote'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      is_release_tag: ${{ steps.meta.outputs.is_release_tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Determine version and verify tag is new and on main
+        id: meta
+        shell: pwsh
+        run: |
+          $lastPublished = if ("${{ vars.MSSTORE_LAST_PUBLISHED_VERSION }}") { "${{ vars.MSSTORE_LAST_PUBLISHED_VERSION }}" } else { "0.7.1" }
+          $isTag = "${{ github.event_name }}" -eq "push" -and "${{ github.ref }}" -like "refs/tags/v*"
+          if ($isTag) {
+            $tagName = "${{ github.ref_name }}"
+            if ($tagName -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Invalid tag format: $tagName" }
+            $ver = $Matches[1]
+            git fetch origin main --depth=200
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE -ne 0) { throw "Release tag must be reachable from main." }
+            $vNew = [version]$ver
+            $vPrev = [version]$lastPublished
+            if ($vNew -le $vPrev) {
+              Write-Output "is_release_tag=false" >> $env:GITHUB_OUTPUT
+              Write-Output "version=$ver" >> $env:GITHUB_OUTPUT
+              Write-Output "Skipping publish for historical/non-newer tag $tagName (<= $lastPublished)."
+              exit 0
+            }
+            Write-Output "is_release_tag=true" >> $env:GITHUB_OUTPUT
+            Write-Output "version=$ver" >> $env:GITHUB_OUTPUT
+          } else {
+            [xml]$proj = Get-Content Host/UniversalRemote.csproj
+            $ver = if ("${{ inputs.version }}") { "${{ inputs.version }}" } else { ($proj.Project.PropertyGroup.Version | Select-Object -First 1).Trim() }
+            Write-Output "is_release_tag=false" >> $env:GITHUB_OUTPUT
+            Write-Output "version=$ver" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Run Store publisher unit and mock-transport tests
+        run: python -m unittest -v store/test_publish_msstore.py
+
+      - name: Run host tests
+        run: |
+          dotnet restore Host --locked-mode
+          dotnet run --project Tests
+
+      - name: Build and verify MSIX package (no credentials)
+        shell: pwsh
+        run: |
+          ./store/Package-Msix.ps1 -Version "${{ steps.meta.outputs.version }}" -OutputDir dist/store
+          $msix = "dist/store/Piyush22.UniversalRemotePCCompanion_${{ steps.meta.outputs.version }}.0_x64.msix"
+          python store/publish-msstore.py --mode verify --msix "$msix" --version "${{ steps.meta.outputs.version }}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: msstore-msix-${{ steps.meta.outputs.version }}
+          path: |
+            dist/store/*.msix
+            dist/store/SHA256MSIX.txt
+
+  publish-msstore:
+    if: >-
+      github.repository == 'Piyushambhore/universal-remote' &&
+      (
+        (github.event_name == 'push' && needs.build-and-verify.outputs.is_release_tag == 'true') ||
+        (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
+      ) &&
+      vars.MSSTORE_PUBLISH_ENABLED == 'true'
+    needs: [build-and-verify]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: microsoft-store-production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: msstore-msix-${{ needs.build-and-verify.outputs.version }}
+          path: release
+
+      - name: Set up Microsoft Store Developer CLI
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+
+      - name: Publish MSIX update (fails closed if prior certification ongoing)
+        env:
+          MSSTORE_PUBLISH_ENABLED: ${{ vars.MSSTORE_PUBLISH_ENABLED }}
+          MSSTORE_COMMIT_SUBMISSION: ${{ vars.MSSTORE_COMMIT_SUBMISSION }}
+          MSSTORE_LAST_PUBLISHED_VERSION: ${{ vars.MSSTORE_LAST_PUBLISHED_VERSION }}
+          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+        run: |
+          python store/publish-msstore.py `
+            --mode publish `
+            --msix "release/Piyush22.UniversalRemotePCCompanion_${{ needs.build-and-verify.outputs.version }}.0_x64.msix" `
+            --version "${{ needs.build-and-verify.outputs.version }}" `
+            --product-id "9P23PZTNDNS8"
+        shell: pwsh
