@@ -8,8 +8,8 @@ A phone-sized remote for your own Windows PC or Mac. The computer runs a visible
 |---|---|---|
 | Android → Windows | Chromium mobile fixture, Windows x64 mock host | Physical Chrome, TLS, install, real input |
 | iPhone → Windows | WebKit mobile fixture, Windows x64 mock host | Physical Safari, TLS, install, real input |
-| Android → macOS | Chromium mobile fixture, Swift source and CI job | Mac job result, real phone and native events |
-| iPhone → macOS | WebKit mobile fixture, Swift source and CI job | Mac job result, real phone and native events |
+| Android → macOS | Chromium mobile fixture, macOS CI with Swift adapter load | Physical phone, TLS, install and native events |
+| iPhone → macOS | WebKit mobile fixture, macOS CI with Swift adapter load | Physical phone, TLS, install and native events |
 
 The pad moves and clicks. A separate strip scrolls. Send up to 80 UTF-16 units of text to the focused app. Play or pause, adjust volume, mute or open Calculator. The controller displays desktop platform, connection state and time remaining. Session identity consists of a phone label and a one-time in-person challenge. No long-lived trust list is stored.
 

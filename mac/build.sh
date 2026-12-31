@@ -34,4 +34,8 @@ PY
 "$target/Lucky" --self-test
 archive="dist/Lucky-Remote-Universal-0.1.0-$rid.tar.gz"
 tar -C "$work" -czf "$archive" Lucky
-shasum -a 256 "$archive"
+mkdir "$work/extracted"
+tar -C "$work/extracted" -xzf "$archive"
+"$work/extracted/Lucky/Lucky" --check-adapter
+"$work/extracted/Lucky/Lucky" --self-test
+(cd dist && shasum -a 256 "$(basename "$archive")" | tee SHA256MAC.txt)

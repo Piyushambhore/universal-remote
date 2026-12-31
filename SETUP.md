@@ -22,6 +22,12 @@ Use your own computer and phone. Use a trusted private network. Keep the host te
 4. Start Run.cmd or Lucky.exe as a normal user. If trust policy blocks the unsigned preview, build from reviewed source. Do not override a security prompt.
 5. To uninstall, stop the host and remove the dedicated installation folder.
 
+## macOS preview archive
+
+1. Select the matching CPU archive. Check the SHA-256 with `shasum -a 256` and compare with SHA256SUMS.txt. If no matching build exists, use the source build.
+2. Extract into a new directory. In Terminal, enter the extracted Lucky directory. Run `./Lucky --self-test`. Run `./Lucky` to start the host.
+3. Follow the permission guidance below. If macOS blocks the unsigned download, use a reviewed local source build. Do not override Gatekeeper.
+
 ## macOS source build
 
 1. Use a supported Mac with Xcode command line tools, Python 3 and .NET 10 SDK. From a reviewed checkout run `dotnet run --project Tests`, then `bash mac/build.sh`.
