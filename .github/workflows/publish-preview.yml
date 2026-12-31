@@ -1,11 +1,7 @@
-# One-time publication after the repository rename. Reuse the fully tested
-# push on the identical SHA rather than building different release binaries.
 name: Publish verified 0.1.0 packages
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/publish-preview.yml]
   workflow_dispatch:
+concurrency: publish-verified-v0.1.0
 permissions:
   actions: read
   contents: write
@@ -29,6 +25,10 @@ jobs:
             .event == "push" and .conclusion == "success"'
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: source
           ref: f4ebaf2f1e0427776f81a411a05f2b39b22a3bd4
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -38,23 +38,7 @@ jobs:
           pattern: preview-*
           path: release
           merge-multiple: true
-      - name: Verify SHA-256 and create the prerelease once
-        working-directory: release
+      - name: Publish once or verify the existing archives
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cat SHA256MAC.txt >> SHA256SUMS.txt
-          sed -i 's/\r$//' SHA256SUMS.txt
-          assets=(Lucky-Remote-Universal-0.1.0-win-x64.zip Lucky-Remote-Universal-0.1.0-osx-*.tar.gz)
-          test "${#assets[@]}" -eq 2
-          sha256sum "${assets[@]}" > expected
-          diff -u SHA256SUMS.txt expected
-          sha256sum -c SHA256SUMS.txt
-          if gh release view v0.1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Existing release preserved."
-            exit 0
-          fi
-          gh release create v0.1.0 "${assets[@]}" SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "Lucky Remote Universal v0.1.0 • Early preview" --notes-file ../RELEASE.md
+        run: bash ci/release.sh publish
