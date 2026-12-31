@@ -4,6 +4,7 @@ permissions:
   contents: read
 jobs:
   desktop:
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +34,7 @@ jobs:
             dist/SHA256WIN.txt
             dist/SHA256MAC.txt
   controller:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +47,7 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - run: npm test
   android:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
