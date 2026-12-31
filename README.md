@@ -1,5 +1,7 @@
 # Lucky Remote Universal
 
+[GitHub repository](https://github.com/Piyushambhore/universal-remote) · [Download v0.1.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0) · [Verified platform builds](https://github.com/Piyushambhore/universal-remote/actions/runs/53034802288)
+
 A phone-sized remote for your own Windows PC or Mac. The computer runs a visible, foreground host. Your phone opens a local HTTPS page. A single-use QR and desktop approval authorize one connection.
 
 **0.1.0 is an early preview.** Read [Setup](SETUP.md) and the [threat model](threat-model.md) before use. A trusted RSA certificate is required for a real phone. A private network alone does not establish trust.

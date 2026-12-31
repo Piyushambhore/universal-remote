@@ -43,7 +43,7 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - run: npm test
   publish:
-    if: github.repository == 'Piyushambhore/lucky-remote-universal' && github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0'
+    if: github.repository == 'Piyushambhore/universal-remote' && github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0'
     needs: [desktop, controller]
     runs-on: ubuntu-latest
     permissions:
