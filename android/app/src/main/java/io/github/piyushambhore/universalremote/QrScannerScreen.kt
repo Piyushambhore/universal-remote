@@ -105,28 +105,28 @@ fun QrScannerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF091222))
+            .background(Color(0xFF090A0D))
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = "Scan desktop QR code",
-            color = Color(0xFFF4F7FF),
+            color = Color(0xFFF5F7FA),
             fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold
         )
         Text(
-            text = "Frames are decoded on-device in memory only. Nothing is saved or uploaded.",
-            color = Color(0xFFC7D8EF),
-            fontSize = 13.sp
+            text = "Decoded locally in memory only. Nothing is saved or uploaded.",
+            color = Color(0xFF9CA3AF),
+            fontSize = 13.5.sp
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF14243D)),
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xFF12141A)),
             contentAlignment = Alignment.Center
         ) {
             AndroidView(
@@ -136,18 +136,18 @@ fun QrScannerScreen(
             Box(
                 modifier = Modifier
                     .size(220.dp)
-                    .border(2.dp, Color(0xFF83E8DB), RoundedCornerShape(16.dp))
+                    .border(2.dp, Color(0xFF3B82F6), RoundedCornerShape(18.dp))
             )
         }
         Button(
             onClick = onCancel,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
-            shape = RoundedCornerShape(12.dp),
+                .height(50.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFF243958),
-                contentColor = Color(0xFFF4F7FF)
+                containerColor = Color(0xFF1A1D26),
+                contentColor = Color(0xFFF5F7FA)
             )
         ) {
             Text("Cancel scanner", fontWeight = FontWeight.SemiBold)

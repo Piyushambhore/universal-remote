@@ -119,7 +119,7 @@ public sealed class HostWindow : Window
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.7.7", 11.5, "#1747CC", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.7.8", 11.5, "#1747CC", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);

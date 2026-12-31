@@ -2,30 +2,33 @@ package io.github.piyushambhore.universalremote
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.ui.platform.LocalConfiguration
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -41,7 +44,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -53,51 +55,65 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import kotlin.math.abs
-import kotlin.math.sign
 
-private val BgDark = Color(0xFF070D18)
-private val CardDark = Color(0xFF12223B)
-private val CardBorder = Color(0xFF284166)
-private val ButtonDark = Color(0xFF203554)
-private val AccentBlue = Color(0xFF8EC8FF)
-private val StatusTeal = Color(0xFF79F0DF)
-private val TextLight = Color(0xFFF4F7FF)
-private val TextMuted = Color(0xFFB3C5DF)
-private val DangerRed = Color(0xFFFF9AA2)
-private val DangerBg = Color(0xFF462330)
+// OLED charcoal + restrained cobalt palette (no gradients, crisp contrast).
+private val OledCanvas = Color(0xFF090A0D)
+private val SurfaceCard = Color(0xFF12141A)
+private val SurfaceRecessed = Color(0xFF0D0F14)
+private val SurfaceControl = Color(0xFF1A1D26)
+private val Hairline = Color(0xFF242834)
+private val GridDot = Color(0xFF282D3B)
+private val Cobalt = Color(0xFF2563EB)
+private val CobaltBright = Color(0xFF3B82F6)
+private val CobaltTint = Color(0xFF111C33)
+private val LiveGreen = Color(0xFF22C55E)
+private val VerifyAmber = Color(0xFFF59E0B)
+private val TextPrimary = Color(0xFFF5F7FA)
+private val TextSecondary = Color(0xFF9CA3AF)
+private val TextTertiary = Color(0xFF6B7280)
+private val DangerText = Color(0xFFF87171)
+private val DangerSurface = Color(0xFF231215)
+private val DangerBorder = Color(0xFF4C1D24)
 
 class MainActivity : ComponentActivity() {
     private val remoteClient = RemoteClient()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        // Preserve secure-window safeguard against screenshots of live codes/tokens.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = BgDark,
-                    surface = CardDark,
-                    primary = AccentBlue,
-                    onPrimary = Color(0xFF061327),
-                    onBackground = TextLight,
-                    onSurface = TextLight
+                    background = OledCanvas,
+                    surface = SurfaceCard,
+                    primary = Cobalt,
+                    onPrimary = Color.White,
+                    onBackground = TextPrimary,
+                    onSurface = TextPrimary
                 )
             ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = BgDark) {
+                Surface(modifier = Modifier.fillMaxSize(), color = OledCanvas) {
                     UniversalRemoteApp(remoteClient)
                 }
             }
@@ -130,7 +146,7 @@ private fun UniversalRemoteApp(client: RemoteClient) {
             localError = ""
             scanning = true
         } else {
-            localError = "Camera permission denied. Enable it in Settings or use manual details below."
+            localError = "Camera permission is off. Enable it in Settings or use manual pairing below."
         }
     }
 
@@ -151,472 +167,868 @@ private fun UniversalRemoteApp(client: RemoteClient) {
         return
     }
 
+    UniversalRemoteScreen(
+        state = state,
+        deviceLabel = deviceLabel,
+        onDeviceLabelChange = { deviceLabel = it.take(24) },
+        notice = localError.ifEmpty { (state as? SessionState.Offline)?.notice.orEmpty() },
+        onScanClick = {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                localError = ""
+                scanning = true
+            } else {
+                permissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        },
+        onManualConnect = { endpoint, spki, cert, ticket ->
+            try {
+                val payload = PairPayload.fromManual(endpoint, spki, cert, ticket)
+                localError = ""
+                client.connect(payload, deviceLabel)
+                true
+            } catch (e: IllegalArgumentException) {
+                localError = e.message ?: "Invalid pairing details."
+                false
+            }
+        },
+        onDisconnect = { msg -> client.disconnect(msg) },
+        onMoveSample = { dx, dy, sens -> client.onMoveSample(dx, dy, sens) },
+        onFlushMoves = { client.flushPendingMoves() },
+        onCancelMotion = { client.cancelMotion() },
+        onClick = { client.sendClick() },
+        onScrollStep = { delta -> client.sendScroll(delta) },
+        onScrollSample = { delta -> client.onScrollSample(delta) },
+        onSendText = { txt -> client.sendText(txt) },
+        onMedia = { act -> client.sendMedia(act) },
+        onCalculator = { client.launchCalculator() }
+    )
+}
+
+@Composable
+internal fun UniversalRemoteScreen(
+    state: SessionState,
+    deviceLabel: String,
+    onDeviceLabelChange: (String) -> Unit,
+    notice: String,
+    onScanClick: () -> Unit,
+    onManualConnect: (String, String, String, String) -> Boolean,
+    onDisconnect: (String) -> Unit,
+    onMoveSample: (Float, Float, Float) -> Unit,
+    onFlushMoves: () -> Unit,
+    onCancelMotion: () -> Unit,
+    onClick: () -> Boolean,
+    onScrollStep: (Int) -> Boolean,
+    onScrollSample: (Float) -> Unit,
+    onSendText: (String) -> Boolean,
+    onMedia: (String) -> Boolean,
+    onCalculator: () -> Boolean
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0C1830), BgDark)
-                )
-            )
-            .systemBarsPadding().imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp)
+            .background(OledCanvas)
+            .safeDrawingPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        HeaderRow(state)
-
-        when (val current = state) {
-            is SessionState.Offline -> OfflineScreen(
+        when (state) {
+            is SessionState.Offline -> OfflineView(
                 deviceLabel = deviceLabel,
-                onDeviceLabelChange = { deviceLabel = it.take(24) },
-                notice = localError.ifEmpty { current.notice },
-                onScanClick = {
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (granted) {
-                        localError = ""
-                        scanning = true
-                    } else {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
-                    }
-                },
-                onManualConnect = { endpoint, spki, cert, ticket ->
-                    try {
-                        val payload = PairPayload.fromManual(endpoint, spki, cert, ticket)
-                        localError = ""
-                        client.connect(payload, deviceLabel)
-                        true
-                    } catch (e: IllegalArgumentException) {
-                        localError = e.message ?: "Invalid pairing details."
-                        false
-                    }
-                }
+                onDeviceLabelChange = onDeviceLabelChange,
+                notice = notice,
+                onScanClick = onScanClick,
+                onManualConnect = onManualConnect
             )
-            is SessionState.Pairing -> CardContainer {
-                Text("Pairing securely…", color = StatusTeal, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                Text("Checking the computer identity…", color = TextMuted)
-                Details(current.origin, current.shortFingerprint)
-                SecondaryButton("Cancel") { client.disconnect("Pairing cancelled.") }
-            }
-            is SessionState.Verify -> CardContainer {
-                Text("Approve on your desktop", color = TextLight, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Type this 6-digit code into your visible desktop window within 45 seconds.",
-                    color = TextMuted,
-                    fontSize = 14.sp
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(BgDark)
-                        .border(1.dp, CardBorder, RoundedCornerShape(16.dp))
-                        .padding(vertical = 22.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = current.digits,
-                        color = StatusTeal,
-                        fontSize = 40.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 7.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-                Details(current.origin, current.shortFingerprint)
-                SecondaryButton("Cancel") { client.disconnect("Approval cancelled.") }
-            }
-            is SessionState.Connected -> ConnectedScreen(current, client)
+            is SessionState.Pairing -> PairingView(
+                origin = state.origin,
+                fingerprint = state.shortFingerprint,
+                onCancel = { onDisconnect("Pairing cancelled.") }
+            )
+            is SessionState.Verify -> VerifyView(
+                digits = state.digits,
+                origin = state.origin,
+                fingerprint = state.shortFingerprint,
+                onCancel = { onDisconnect("Approval cancelled.") }
+            )
+            is SessionState.Connected -> ConnectedView(
+                state = state,
+                onDisconnect = { onDisconnect("Disconnected.") },
+                onMoveSample = onMoveSample,
+                onFlushMoves = onFlushMoves,
+                onCancelMotion = onCancelMotion,
+                onClick = onClick,
+                onScrollStep = onScrollStep,
+                onScrollSample = onScrollSample,
+                onSendText = onSendText,
+                onMedia = onMedia,
+                onCalculator = onCalculator
+            )
         }
-
-        Text(
-            text = "Private Wi-Fi  ·  15 minutes  ·  Leave the app to disconnect",
-            color = TextMuted,
-            fontSize = 11.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-        )
     }
 }
 
 @Composable
-private fun HeaderRow(state: SessionState) {
-    val (badgeText, badgeColor, dotColor) = when (state) {
-        is SessionState.Offline -> Triple("Offline", TextMuted, Color(0xFF6B81A3))
-        is SessionState.Pairing -> Triple("Pairing", AccentBlue, AccentBlue)
-        is SessionState.Verify -> Triple("Verify", Color(0xFFFFD88E), Color(0xFFFFD88E))
-        is SessionState.Connected -> Triple("Live", StatusTeal, StatusTeal)
-    }
+private fun StatusPill(label: String, dotColor: Color, textColor: Color = TextSecondary) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(SurfaceCard)
+            .border(1.dp, Hairline, CircleShape)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_brand),
-            contentDescription = null,
-            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Universal Remote", color = TextLight, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("ANDROID  ·  0.7.7 PREVIEW", color = TextMuted, fontSize = 11.sp)
-        }
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(99.dp))
-                .background(CardDark)
-                .border(1.dp, CardBorder, RoundedCornerShape(99.dp))
-                .padding(horizontal = 11.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-            Text(badgeText, color = badgeColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
+        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+        Text(label, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
 @Composable
-private fun OfflineScreen(
+private fun OfflineView(
     deviceLabel: String,
     onDeviceLabelChange: (String) -> Unit,
     notice: String,
     onScanClick: () -> Unit,
     onManualConnect: (String, String, String, String) -> Boolean
 ) {
-    var showManual by remember { mutableStateOf(false) }
+    var showOptions by remember { mutableStateOf(false) }
     var endpoint by remember { mutableStateOf("") }
     var spki by remember { mutableStateOf("") }
     var cert by remember { mutableStateOf("") }
     var ticket by remember { mutableStateOf("") }
 
-    CardContainer {
-        Text("Pair with your desktop", color = TextLight, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
-        Text(
-            "Join the same private Wi-Fi. On your computer, open Universal Remote and select Pair.",
-            color = TextMuted,
-            fontSize = 13.5.sp
-        )
-        StyledField(
-            value = deviceLabel,
-            onValueChange = onDeviceLabelChange,
-            label = "Phone name (up to 24 letters or numbers)"
-        )
-        PrimaryButton("Scan desktop QR code", onScanClick)
-        if (notice.isNotEmpty()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_brand),
+                contentDescription = "Universal Remote logo",
+                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "Universal Remote",
+                color = TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            StatusPill("Not connected", TextTertiary)
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Minimal geometric pairing mark (no gradients, calm hardware aesthetic).
+            Box(
+                modifier = Modifier
+                    .size(68.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(CobaltTint)
+                    .border(1.dp, CobaltBright.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.size(28.dp)) {
+                    val s = size.minDimension
+                    val stroke = 2.6.dp.toPx()
+                    val len = s * 0.28f
+                    // Four crisp QR viewfinder corners.
+                    drawLine(CobaltBright, Offset(0f, 0f), Offset(len, 0f), stroke)
+                    drawLine(CobaltBright, Offset(0f, 0f), Offset(0f, len), stroke)
+                    drawLine(CobaltBright, Offset(s, 0f), Offset(s - len, 0f), stroke)
+                    drawLine(CobaltBright, Offset(s, 0f), Offset(s, len), stroke)
+                    drawLine(CobaltBright, Offset(0f, s), Offset(len, s), stroke)
+                    drawLine(CobaltBright, Offset(0f, s), Offset(0f, s - len), stroke)
+                    drawLine(CobaltBright, Offset(s, s), Offset(s - len, s), stroke)
+                    drawLine(CobaltBright, Offset(s, s), Offset(s, s - len), stroke)
+                    drawCircle(CobaltBright, radius = s * 0.10f, center = Offset(s / 2f, s / 2f))
+                }
+            }
+
+            Text(
+                text = "Ready to connect",
+                color = TextPrimary,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                text = "Open Universal Remote on your computer over the same Wi-Fi, then scan its QR code.",
+                color = TextSecondary,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+
+            Spacer(Modifier.height(4.dp))
+
+            Button(
+                onClick = onScanClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .semantics { contentDescription = "Scan QR code to pair with your computer" },
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Cobalt,
+                    contentColor = Color.White
+                )
+            ) {
+                Text("Scan QR code", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            if (notice.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DangerSurface)
+                        .border(1.dp, DangerBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                ) {
+                    Text(notice, color = DangerText, fontSize = 13.5.sp, lineHeight = 19.sp)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(DangerBg)
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+                    .clickable(role = Role.Button) { showOptions = !showOptions }
+                    .heightIn(min = 50.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart
             ) {
-                Text(notice, color = DangerRed, fontSize = 12.5.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Options & manual pairing", color = TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(if (showOptions) "Hide" else "Open", color = CobaltBright, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
-        }
-        TextButton(
-            onClick = { showManual = !showManual },
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        ) {
+
+            if (showOptions) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceCard)
+                        .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CleanField(deviceLabel, onDeviceLabelChange, "Device name (max 24 chars)")
+                    CleanField(endpoint, { endpoint = it }, "Host address (https://IP:8443)")
+                    CleanField(spki, { spki = it }, "SPKI SHA-256 pin")
+                    CleanField(cert, { cert = it }, "Certificate SHA-256 pin")
+                    CleanField(ticket, { ticket = it.take(22) }, "One-time pairing key", secret = true)
+                    Button(
+                        onClick = {
+                            if (onManualConnect(endpoint, spki, cert, ticket)) ticket = ""
+                        },
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SurfaceControl, contentColor = TextPrimary)
+                    ) {
+                        Text("Connect manually", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
             Text(
-                if (showManual) "Hide details" else "Enter details by hand",
-                color = AccentBlue,
-                fontSize = 13.sp
+                text = "Private Wi-Fi · Pinned TLS · No accounts",
+                color = TextTertiary,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
             )
-        }
-        if (showManual) {
-            StyledField(endpoint, { endpoint = it }, "https://192.168.x.x:8443")
-            StyledField(spki, { spki = it }, "SPKI SHA-256 pin (43 base64url chars)")
-            StyledField(cert, { cert = it }, "Cert SHA-256 pin (43 base64url chars)")
-            StyledField(
-                value = ticket,
-                onValueChange = { ticket = it.take(22) },
-                label = "One-time pairing key (22 chars)",
-                secret = true
-            )
-            PrimaryButton("Request access") {
-                val ok = onManualConnect(endpoint, spki, cert, ticket)
-                if (ok) ticket = ""
-            }
         }
     }
 }
 
 @Composable
-private fun Details(origin: String, fingerprint: String) {
-    var expanded by remember { mutableStateOf(false) }
-    SecondaryButton(if (expanded) "Hide details" else "Connection details") { expanded = !expanded }
-    if (expanded) Text(listOf(origin, fingerprint).filter { it.isNotBlank() }.joinToString("\n"),
-        color = TextMuted, fontFamily = FontFamily.Monospace)
+private fun PairingView(origin: String, fingerprint: String, onCancel: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(SurfaceCard)
+                .border(1.dp, Hairline, RoundedCornerShape(20.dp))
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            StatusPill("Verifying identity", CobaltBright, CobaltBright)
+            Text("Connecting securely…", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Checking your computer's pinned TLS identity.", color = TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+            DiagnosticsToggle(origin, fingerprint)
+            DangerButton("Cancel", onCancel)
+        }
+    }
 }
 
 @Composable
-private fun ConnectedScreen(state: SessionState.Connected, client: RemoteClient) {
+private fun VerifyView(digits: String, origin: String, fingerprint: String, onCancel: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(SurfaceCard)
+                .border(1.dp, Hairline, RoundedCornerShape(22.dp))
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            StatusPill("Waiting for approval", VerifyAmber, VerifyAmber)
+            Text("Enter on your computer", color = TextPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Type this 6-digit code in the visible desktop window within 45 seconds.",
+                color = TextSecondary,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SurfaceRecessed)
+                    .border(1.dp, Hairline, RoundedCornerShape(16.dp))
+                    .padding(vertical = 24.dp)
+                    .semantics { contentDescription = "Verification code ${digits.toCharArray().joinToString(" ")}" },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = digits,
+                    color = TextPrimary,
+                    fontSize = 44.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 8.sp,
+                    style = TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                )
+            }
+            DiagnosticsToggle(origin, fingerprint)
+            DangerButton("Cancel pairing", onCancel)
+        }
+    }
+}
+
+@Composable
+private fun ConnectedView(
+    state: SessionState.Connected,
+    onDisconnect: () -> Unit,
+    onMoveSample: (Float, Float, Float) -> Unit,
+    onFlushMoves: () -> Unit,
+    onCancelMotion: () -> Unit,
+    onClick: () -> Boolean,
+    onScrollStep: (Int) -> Boolean,
+    onScrollSample: (Float) -> Unit,
+    onSendText: (String) -> Boolean,
+    onMedia: (String) -> Boolean,
+    onCalculator: () -> Boolean
+) {
+    val config = LocalConfiguration.current
+    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     var textInput by remember { mutableStateOf("") }
+    var showMedia by remember { mutableStateOf(true) }
+    var showType by remember { mutableStateOf(false) }
     val sensitivity = remember { mutableFloatStateOf(1.5f) }
     val minutes = state.secondsLeft / 60
     val seconds = state.secondsLeft % 60
+    val timerLabel = "%d:%02d".format(minutes, seconds)
 
+    // Persistent compact connected header with always-visible Disconnect.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(CardDark)
-            .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column {
-            Text(state.platform, color = TextLight, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(CircleShape)
+                .background(SurfaceCard)
+                .border(1.dp, Hairline, CircleShape)
+                .padding(horizontal = 13.dp, vertical = 9.dp)
+                .semantics { contentDescription = "Connected to ${state.platform}, $timerLabel remaining" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LiveGreen))
+            Text(
+                state.platform,
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                timerLabel,
+                color = TextSecondary,
+                fontSize = 13.sp,
+                style = TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+            )
         }
+
+        Button(
+            onClick = onDisconnect,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = "Disconnect from ${state.platform}" },
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = DangerSurface,
+                contentColor = DangerText
+            ),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+        ) {
+            Text("Disconnect", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+
+    val controlsContent: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if ("pointer" in state.capabilities) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onClick() },
+                        modifier = Modifier
+                            .weight(1.7f)
+                            .height(52.dp)
+                            .semantics { contentDescription = "Left click" },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White)
+                    ) {
+                        Text("Click", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    TactileButton("↑", "Scroll up", Modifier.weight(0.9f)) { onScrollStep(1) }
+                    TactileButton("↓", "Scroll down", Modifier.weight(0.9f)) { onScrollStep(-1) }
+                }
+            }
+
+            // Cohesive secondary tool toggle bar (keeps default screen calm & uncluttered).
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, Hairline, RoundedCornerShape(13.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if ("media" in state.capabilities) {
+                    TabChip("Media", showMedia, Modifier.weight(1f)) {
+                        showMedia = true; showType = false
+                    }
+                }
+                if ("text" in state.capabilities) {
+                    TabChip("Type", showType, Modifier.weight(1f)) {
+                        showType = true; showMedia = false
+                    }
+                }
+                if ("pointer" in state.capabilities) {
+                    TabChip("Speed", !showMedia && !showType, Modifier.weight(1f)) {
+                        showMedia = false; showType = false
+                    }
+                }
+            }
+
+            if (showMedia && "media" in state.capabilities) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TactileButton("Play/Pause", "Play or pause media", Modifier.weight(1.35f)) { onMedia("toggle") }
+                    TactileButton("Vol −", "Volume down", Modifier.weight(1f)) { onMedia("down") }
+                    TactileButton("Vol +", "Volume up", Modifier.weight(1f)) { onMedia("up") }
+                    TactileButton("Mute", "Mute or unmute volume", Modifier.weight(1f)) { onMedia("mute") }
+                }
+            } else if (showType && "text" in state.capabilities) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CleanField(
+                        value = textInput,
+                        onValueChange = { textInput = it.take(80) },
+                        label = "Type plain text",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { if (textInput.isNotEmpty() && onSendText(textInput)) textInput = "" },
+                        modifier = Modifier.height(54.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White)
+                    ) {
+                        Text("Send", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else if ("pointer" in state.capabilities) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceCard)
+                        .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Pointer speed", color = TextSecondary, fontSize = 13.sp)
+                        Text(
+                            "%.1f×".format(sensitivity.floatValue),
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                        )
+                    }
+                    Slider(
+                        value = sensitivity.floatValue,
+                        onValueChange = { sensitivity.floatValue = it },
+                        valueRange = 0.5f..3.0f,
+                        modifier = Modifier.semantics { contentDescription = "Pointer speed multiplier" },
+                        colors = SliderDefaults.colors(
+                            thumbColor = CobaltBright,
+                            activeTrackColor = Cobalt,
+                            inactiveTrackColor = Hairline
+                        )
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if ("calculator" in state.capabilities) {
+                    TactileButton("Calculator", "Open Calculator on desktop", Modifier.weight(1f)) { onCalculator() }
+                }
+            }
+
+            if (state.notice.isNotEmpty()) {
+                Text(state.notice, color = DangerText, fontSize = 13.sp)
+            }
+
+            DiagnosticsToggle("", state.shortFingerprint)
+        }
+    }
+
+    if (isLandscape && "pointer" in state.capabilities) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            TrackpadRow(
+                modifier = Modifier.weight(1.45f).fillMaxHeight(),
+                sensitivity = sensitivity.floatValue,
+                onMoveSample = onMoveSample,
+                onFlushMoves = onFlushMoves,
+                onCancelMotion = onCancelMotion,
+                onClick = onClick,
+                onScrollSample = onScrollSample
+            )
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Top
+            ) {
+                controlsContent()
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if ("pointer" in state.capabilities) {
+                val padHeight = (config.screenHeightDp * 0.44f).dp.coerceIn(260.dp, 460.dp)
+                TrackpadRow(
+                    modifier = Modifier.fillMaxWidth().height(padHeight),
+                    sensitivity = sensitivity.floatValue,
+                    onMoveSample = onMoveSample,
+                    onFlushMoves = onFlushMoves,
+                    onCancelMotion = onCancelMotion,
+                    onClick = onClick,
+                    onScrollSample = onScrollSample
+                )
+            }
+            controlsContent()
+        }
+    }
+}
+
+@Composable
+private fun TrackpadRow(
+    modifier: Modifier,
+    sensitivity: Float,
+    onMoveSample: (Float, Float, Float) -> Unit,
+    onFlushMoves: () -> Unit,
+    onCancelMotion: () -> Unit,
+    onClick: () -> Boolean,
+    onScrollSample: (Float) -> Unit
+) {
+    var padActive by remember { mutableStateOf(false) }
+    var railActive by remember { mutableStateOf(false) }
+
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(99.dp))
-                .background(Color(0xFF0C383F))
-                .padding(horizontal = 11.dp, vertical = 5.dp)
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(22.dp))
+                .background(SurfaceRecessed)
+                .border(
+                    width = if (padActive) 1.5.dp else 1.dp,
+                    color = if (padActive) CobaltBright else Hairline,
+                    shape = RoundedCornerShape(22.dp)
+                )
+                .semantics { contentDescription = "Trackpad. Drag to move cursor, tap to click." }
+                .pointerInput(Unit) {
+                    detectTapGestures { onClick() }
+                }
+                .pointerInput(sensitivity) {
+                    detectDragGestures(
+                        onDragStart = { padActive = true },
+                        onDragEnd = { padActive = false; onFlushMoves() },
+                        onDragCancel = { padActive = false; onCancelMotion() }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        onMoveSample(dragAmount.x, dragAmount.y, sensitivity)
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            // Subtle tactile hardware dot-grid surface.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val step = 22.dp.toPx()
+                val radius = 1.15.dp.toPx()
+                var y = step
+                while (y < size.height - step * 0.5f) {
+                    var x = step
+                    while (x < size.width - step * 0.5f) {
+                        drawCircle(color = GridDot, radius = radius, center = Offset(x, y))
+                        x += step
+                    }
+                    y += step
+                }
+            }
+            Text(
+                text = "Drag to move · Tap to click",
+                color = if (padActive) TextSecondary else TextTertiary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        // Tactile vertical scroll rail with discrete grip marks.
+        Box(
+            modifier = Modifier
+                .width(54.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(22.dp))
+                .background(SurfaceRecessed)
+                .border(
+                    width = if (railActive) 1.5.dp else 1.dp,
+                    color = if (railActive) CobaltBright else Hairline,
+                    shape = RoundedCornerShape(22.dp)
+                )
+                .semantics { contentDescription = "Vertical scroll strip. Drag up or down to scroll." }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = { railActive = true },
+                        onDragEnd = { railActive = false; onFlushMoves() },
+                        onDragCancel = { railActive = false; onCancelMotion() }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        onScrollSample(-dragAmount.y / 22f)
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val half = 8.dp.toPx()
+                val step = 18.dp.toPx()
+                var y = step * 1.4f
+                while (y < size.height - step * 1.2f) {
+                    drawLine(
+                        color = if (railActive) CobaltBright else GridDot,
+                        start = Offset(cx - half, y),
+                        end = Offset(cx + half, y),
+                        strokeWidth = 1.6.dp.toPx()
+                    )
+                    y += step
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabChip(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) CobaltTint else Color.Transparent)
+            .border(1.dp, if (selected) CobaltBright.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(9.dp))
+            .clickable(role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = if (selected) Color.White else TextSecondary,
+            fontSize = 13.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun TactileButton(label: String, a11y: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = a11y },
+        shape = RoundedCornerShape(13.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = SurfaceControl, contentColor = TextPrimary),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+    ) {
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+private fun DangerButton(label: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(50.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = DangerSurface, contentColor = DangerText)
+    ) {
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun DiagnosticsToggle(origin: String, fingerprint: String) {
+    var open by remember { mutableStateOf(false) }
+    val lines = listOfNotNull(
+        origin.takeIf { it.isNotBlank() }?.let { "Host: $it" },
+        fingerprint.takeIf { it.isNotBlank() }?.let { "Fingerprint: $it" }
+    )
+    if (lines.isEmpty()) return
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button) { open = !open }
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "%d:%02d left".format(minutes, seconds),
-                color = StatusTeal,
+                if (open) "Hide connection details" else "Connection details",
+                color = TextTertiary,
                 fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace
+                fontWeight = FontWeight.Medium
+            )
+        }
+        if (open) {
+            Text(
+                text = lines.joinToString("\n"),
+                color = TextSecondary,
+                fontSize = 11.5.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SurfaceRecessed)
+                    .border(1.dp, Hairline, RoundedCornerShape(10.dp))
+                    .padding(12.dp)
             )
         }
     }
-
-    Button(
-        onClick = { client.disconnect("Disconnected.") },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = DangerBg, contentColor = DangerRed)
-    ) {
-        Text("Disconnect", fontWeight = FontWeight.SemiBold)
-    }
-
-    if ("pointer" in state.capabilities) {
-        CardContainer {
-            Row(
-                modifier = Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.39f).dp.coerceIn(220.dp, 410.dp)),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(Color(0xFF162B4D), BgDark)
-                            )
-                        )
-                        .border(1.dp, Color(0xFF2F4E7B), RoundedCornerShape(16.dp))
-                        .pointerInput(Unit) {
-                            detectTapGestures { client.sendClick() }
-                        }
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragEnd = { client.flushPendingMoves() },
-                                onDragCancel = { client.cancelMotion() }
-                            ) { change, dragAmount ->
-                                change.consume()
-                                client.onMoveSample(
-                                    rawDx = dragAmount.x,
-                                    rawDy = dragAmount.y,
-                                    sensitivity = sensitivity.floatValue,
-                                )
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Swipe to move", color = TextLight, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        Text("Tap anywhere to click", color = TextMuted, fontSize = 12.sp)
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .width(64.dp)
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(BgDark)
-                        .border(1.dp, CardBorder, RoundedCornerShape(16.dp))
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragEnd = { client.flushPendingMoves() },
-                                onDragCancel = { client.cancelMotion() }
-                            ) { change, dragAmount ->
-                                change.consume()
-                                client.onScrollSample(-dragAmount.y / 22f)
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("↑\n\nScroll\n\n↓", color = TextMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = { client.sendClick() },
-                    modifier = Modifier.weight(1.6f).heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF061327))
-                ) {
-                    Text("Left click", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                }
-                SecondaryButton("Scroll ↑", Modifier.weight(1f)) { client.sendScroll(1) }
-                SecondaryButton("Scroll ↓", Modifier.weight(1f)) { client.sendScroll(-1) }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Pointer speed", color = TextMuted, fontSize = 12.sp)
-                    Text(
-                        "%.1f×".format(sensitivity.floatValue),
-                        color = StatusTeal,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-                Slider(
-                    value = sensitivity.floatValue,
-                    onValueChange = { sensitivity.floatValue = it },
-                    valueRange = 0.5f..3.0f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = StatusTeal,
-                        activeTrackColor = AccentBlue,
-                        inactiveTrackColor = ButtonDark
-                    )
-                )
-            }
-        }
-    }
-
-    if ("text" in state.capabilities) {
-        CardContainer {
-            Text("Type in focused app", color = TextMuted, fontSize = 12.5.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = textInput,
-                    onValueChange = { textInput = it.take(80) },
-                    placeholder = { Text("Plain text only", color = TextMuted) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentBlue,
-                        unfocusedBorderColor = CardBorder,
-                        focusedTextColor = TextLight,
-                        unfocusedTextColor = TextLight
-                    )
-                )
-                Button(
-                    onClick = {
-                        if (textInput.isNotEmpty() && client.sendText(textInput)) {
-                            textInput = ""
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF061327)),
-                    modifier = Modifier.heightIn(min = 52.dp)
-                ) {
-                    Text("Send", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-
-    if ("media" in state.capabilities) {
-        CardContainer {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                SecondaryButton("Play/Pause", Modifier.weight(1.3f)) { client.sendMedia("toggle") }
-                SecondaryButton("Mute", Modifier.weight(1f)) { client.sendMedia("mute") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                SecondaryButton("Volume −", Modifier.weight(0.95f)) { client.sendMedia("down") }
-                SecondaryButton("Volume +", Modifier.weight(0.95f)) { client.sendMedia("up") }
-            }
-        }
-    }
-
-    if ("calculator" in state.capabilities) {
-        SecondaryButton("Open Calculator ↗") { client.launchCalculator() }
-    }
-
-    if (state.notice.isNotEmpty()) {
-        Text(state.notice, color = DangerRed, fontSize = 13.sp)
-    }
-
-    Details("", state.shortFingerprint)
 }
 
 @Composable
-private fun CardContainer(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(CardDark)
-            .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp),
-        content = content
-    )
-}
-
-@Composable
-private fun PrimaryButton(label: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-        shape = RoundedCornerShape(13.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF061327))
-    ) {
-        Text(label, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-    }
-}
-
-@Composable
-private fun SecondaryButton(label: String, modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(11.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = ButtonDark, contentColor = TextLight)
-    ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun StyledField(
+private fun CleanField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     secret: Boolean = false
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label, fontSize = 12.sp) },
+        label = { Text(label, fontSize = 13.sp) },
         singleLine = true,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = AccentBlue,
-            unfocusedBorderColor = CardBorder,
-            focusedLabelColor = AccentBlue,
-            unfocusedLabelColor = TextMuted,
-            focusedTextColor = TextLight,
-            unfocusedTextColor = TextLight
+            focusedBorderColor = CobaltBright,
+            unfocusedBorderColor = Hairline,
+            focusedLabelColor = CobaltBright,
+            unfocusedLabelColor = TextTertiary,
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary,
+            cursorColor = CobaltBright
         )
     )
 }
