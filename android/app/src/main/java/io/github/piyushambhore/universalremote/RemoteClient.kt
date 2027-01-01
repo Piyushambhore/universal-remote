@@ -25,6 +25,14 @@ class RemoteClient(
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Offline())
     val state: StateFlow<SessionState> = _state.asStateFlow()
+    private val _paused = MutableStateFlow(false)
+    val paused: StateFlow<Boolean> = _paused.asStateFlow()
+    private val _autoKeyboardEnabled = MutableStateFlow(true)
+    val autoKeyboardEnabled: StateFlow<Boolean> = _autoKeyboardEnabled.asStateFlow()
+    private val _editablePromptEpoch = MutableStateFlow(0L)
+    val editablePromptEpoch: StateFlow<Long> = _editablePromptEpoch.asStateFlow()
+    private val _keyboardDisarmEpoch = MutableStateFlow(0L)
+    val keyboardDisarmEpoch: StateFlow<Long> = _keyboardDisarmEpoch.asStateFlow()
     private val videoClient = VideoClient(clockMillis)
     val videoState: StateFlow<VideoUiState> = videoClient.state
     private var activePayload: PairPayload? = null
@@ -32,6 +40,9 @@ class RemoteClient(
         private set
 
     private val lock = Any()
+    private val lifecycleGrace = AppLifecycleGrace()
+    private var pauseExpireTask: ScheduledFuture<*>? = null
+    private var lastTapAtMs: Long = 0L
     private var epoch = 0L
     private val receipts = Receipts()
     private var watchdog: ScheduledFuture<*>? = null
@@ -148,6 +159,108 @@ class RemoteClient(
         true
     }
 
+    fun setAutoKeyboardEnabled(enabled: Boolean) {
+        _autoKeyboardEnabled.value = enabled
+        if (!enabled) _keyboardDisarmEpoch.value += 1
+    }
+
+    fun onAppBackgrounded(screenInteractive: Boolean) {
+        synchronized(lock) {
+            val ws = activeSocket ?: return
+            if (machine.phase != ProtocolStateMachine.Phase.CONNECTED) {
+                disconnectInternal("App backgrounded. Pair again for a fresh session.")
+                return
+            }
+            if (_paused.value) return
+            if (!screenInteractive) {
+                val graceful = ws.queueSize() == 0L && ws.send(machine.nextCommand { WireProtocol.encodeBye(it) })
+                disconnectInternal("Screen turned off. Pair again for a fresh session.", graceful)
+                return
+            }
+            val current = _state.value as? SessionState.Connected ?: return
+            if (!lifecycleGrace.pause(clockMillis(), true, current.secondsLeft)) {
+                disconnectInternal("Session ended. Pair again for a fresh session.")
+                return
+            }
+            videoClient.stop("Paused while app is in background.")
+            cancelMotion()
+            if (dragging && !releaseDragBeforeOtherCommand()) return
+            _keyboardDisarmEpoch.value += 1
+            heartbeatTask?.cancel(false)
+            heartbeatTask = null
+            watchdog?.cancel(false)
+            watchdog = null
+            if (!sendPauseCommand(ws, "background")) return
+            _paused.value = true
+            setConnectedNotice("Paused in background. Return within 30s to resume.")
+            val remain = lifecycleGrace.remainingMs(clockMillis()).coerceAtLeast(1L)
+            pauseExpireTask?.cancel(false)
+            pauseExpireTask = scheduler.schedule({
+                synchronized(lock) {
+                    if (activeSocket === ws && _paused.value) {
+                        disconnectInternal("App remained in background past 30s grace limit. Pair again.")
+                    }
+                }
+            }, remain, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    fun onAppForegrounded() {
+        synchronized(lock) {
+            if (!_paused.value) return
+            val ws = activeSocket
+            if (ws == null || machine.phase != ProtocolStateMachine.Phase.CONNECTED) {
+                disconnectInternal("Session ended while in background. Pair again.")
+                return
+            }
+            if (!lifecycleGrace.canResume(clockMillis())) {
+                disconnectInternal("Background grace expired. Pair again.")
+                return
+            }
+            pauseExpireTask?.cancel(false)
+            pauseExpireTask = null
+            lifecycleGrace.reset()
+            _paused.value = false
+            lastStatusAt.set(clockMillis())
+            if (!sendPauseCommand(ws, "resume")) return
+            watchdog = scheduler.scheduleWithFixedDelay({
+                synchronized(lock) {
+                    if (ws === activeSocket && !_paused.value && receipts.expired(now()))
+                        disconnectInternal("Input unconfirmed. Check your computer. Nothing will be retried.")
+                }
+            }, 1, 1, TimeUnit.SECONDS)
+            heartbeatTask = scheduler.scheduleAtFixedRate(
+                { sendStatusHeartbeat(ws) },
+                5, 5, TimeUnit.SECONDS
+            )
+            setConnectedNotice("Session resumed. Video stays stopped until you open it.")
+        }
+    }
+
+    private fun sendPauseCommand(ws: WebSocket, action: String): Boolean {
+        if ("live1" !in machine.capabilities) {
+            disconnectInternal("App backgrounded. Pair again for a fresh session.")
+            return false
+        }
+        val json = machine.nextCommand { WireProtocol.encodePause(it, action) }
+        val frameBytes = json.toByteArray(StandardCharsets.UTF_8).size
+        if (ws.queueSize() + frameBytes > WireProtocol.MAX_OUTBOUND_QUEUE_BYTES) {
+            disconnectInternal("The connection is too slow. Pair again.")
+            return false
+        }
+        try {
+            receipts.record(machine.sequence, "pause", now())
+        } catch (_: IllegalArgumentException) {
+            disconnectInternal("Too many unconfirmed actions. Pair again.")
+            return false
+        }
+        if (!ws.send(json)) {
+            disconnectInternal("Connection interrupted. Pair again.")
+            return false
+        }
+        return true
+    }
+
     fun sendMove(dx: Int, dy: Int): Boolean =
         sendCommandIfCapable("pointer", flushMoves = false, allowDuringDrag = true) { seq -> WireProtocol.encodeMove(seq, dx, dy) }
 
@@ -155,6 +268,8 @@ class RemoteClient(
         sendCommandIfCapable("desktop1", flushMoves = false, allowDuringDrag = true) { seq -> WireProtocol.encodeAbs(seq, nx, ny) }
 
     fun tapAt(nx: Int, ny: Int): Boolean = synchronized(lock) {
+        if (_paused.value) return false
+        lastTapAtMs = clockMillis()
         sendAbs(nx, ny) && sendClick()
     }
 
@@ -264,7 +379,7 @@ class RemoteClient(
     ): Boolean {
         synchronized(lock) {
             val ws = activeSocket ?: return false
-            if (machine.phase != ProtocolStateMachine.Phase.CONNECTED || cap !in machine.capabilities) {
+            if (_paused.value || machine.phase != ProtocolStateMachine.Phase.CONNECTED || cap !in machine.capabilities) {
                 return false
             }
             if (flushMoves && !flushPendingMoves()) return false
@@ -327,6 +442,12 @@ class RemoteClient(
     private fun disconnectInternal(message: String, graceful: Boolean = false) {
         videoClient.stop("")
         activePayload = null
+        lifecycleGrace.reset()
+        pauseExpireTask?.cancel(false)
+        pauseExpireTask = null
+        _paused.value = false
+        _keyboardDisarmEpoch.value += 1
+        lastTapAtMs = 0L
         receipts.reset()
         watchdog?.cancel(false)
         watchdog = null
@@ -366,6 +487,7 @@ class RemoteClient(
         "owner-revoked" -> "Computer stopped access (window closed, locked, or Wi-Fi changed). Pair again."
         "drag-timeout" -> "Host released a paused drag after 3 seconds without signal (drag-timeout)."
         "idle-timeout" -> "No signal reached your computer for 20 seconds (idle-timeout)."
+        "pause-expired" -> "App stayed in background past the 30-second pause limit (pause-expired)."
         "rate-limit" -> "Input limit reached on your computer (rate-limit). Pair again."
         "invalid-frame" -> "Computer rejected an unexpected message (invalid-frame)."
         "input-error" -> "Windows blocked desktop input (elevated window or lock screen)."
@@ -447,10 +569,26 @@ class RemoteClient(
                             if (!msg.accepted) {
                                 // Focus changed or no editable field selected: disarm typing ONLY.
                                 // Never kill the entire remote session on a harmless focus check.
+                                _keyboardDisarmEpoch.value += 1
                                 keyboard("Select a text field on your computer, then tap here.")
                                 setConnectedNotice("Typing paused: click a text field on your computer first.")
                             } else if (type in setOf("text", "arm", "key")) {
                                 keyboard(if (type == "arm") "Ready to type" else "Input confirmed")
+                            }
+                        }
+                        is ServerMessage.Blocked -> {
+                            receipts.takeIfMatches(msg.sequence)
+                            setDragging(false)
+                            _keyboardDisarmEpoch.value += 1
+                            keyboard("Input blocked by this Windows window.")
+                            setConnectedNotice("Input blocked by this Windows window. Tap another window to continue.")
+                        }
+                        is ServerMessage.Editable -> {
+                            if (msg.editable && _autoKeyboardEnabled.value && !_paused.value &&
+                                (clockMillis() - lastTapAtMs) in 0L..2500L) {
+                                _editablePromptEpoch.value += 1
+                            } else if (!msg.editable) {
+                                _keyboardDisarmEpoch.value += 1
                             }
                         }
                         is ServerMessage.Desktop -> {

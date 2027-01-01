@@ -148,7 +148,7 @@ public sealed class HostWindow : Window
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.2", 11.5, "#93B4F5", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.3", 11.5, "#93B4F5", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);
@@ -277,7 +277,7 @@ public sealed class HostWindow : Window
     void SetBadge(string text)
     {
         statusBadge.Text = text;
-        statusBadge.Foreground = text == "Live" ? Ink("#34D399") : text == "Approval needed" ? Ink("#FBBF24") : Ink("#A8B1C2");
+        statusBadge.Foreground = text == "Live" ? Ink("#34D399") : text is "Approval needed" or "Paused" ? Ink("#FBBF24") : Ink("#A8B1C2");
         statusPill.Background = Ink("#1E222A");
         statusPill.BorderBrush = text == "Live" ? Ink("#235342") : Ink("#343A46");
     }
@@ -374,7 +374,7 @@ public sealed class HostWindow : Window
             panel.Children.Add(keepRunningMinimized);
         }
         panel.Children.Add(start);
-        panel.Children.Add(Label("Included in 0.9.2: optional keep-active-when-minimized with tray indicator, Remote Desktop (monitor stream + touch/zoom/pan), Device Hub controller, right-click, live keyboard (Type + Esc), media, and session duration.", 12, "#949EAF"));
+        panel.Children.Add(Label("Included in 0.9.3: Live Desktop scrolling + scroll fallback, optional auto-keyboard signal on editable fields, bounded 30s background pause/resume, and nonfatal blocked-input handling for Settings/Control Panel.", 12, "#949EAF"));
         panel.Children.Add(options);
         options.IsExpanded = address.SelectedItem as string == "127.0.0.1";
         SyncModeFields();
@@ -654,6 +654,20 @@ public sealed class HostWindow : Window
                     streamStatus.Text = stats.Streaming
                         ? $"Streaming {selectedMon?.Label}: {stats.Width}×{stats.Height} · {stats.Fps:F1} fps · {stats.LastBytes / 1024} KB (q={stats.Quality})"
                         : "Screen streaming stopped.";
+                }),
+                onPaused: isPaused => Dispatcher.UIThread.Post(() =>
+                {
+                    if (closed || current == null) return;
+                    SetBadge(isPaused ? "Paused" : "Live");
+                    hint.Text = isPaused
+                        ? "Phone app paused in background · Capture and input stopped · Waiting up to 30s."
+                        : "Phone app resumed. Start screen viewing from your phone when ready.";
+                    if (isPaused) streamStatus.Text = "Paused while phone app is in background.";
+                }),
+                onNotice: notice => Dispatcher.UIThread.Post(() =>
+                {
+                    if (closed || current == null) return;
+                    hint.Text = notice;
                 }));
             await using var app = Server.Build(binding, serverCert, session);
             using var stopping = app.Lifetime.ApplicationStopping.Register(lifetime.Cancel);
@@ -725,10 +739,10 @@ public sealed class HostWindow : Window
             string safeReason = reason switch
             {
                 "client-bye" or "session-expired" or "owner-revoked" or "drag-timeout" or
-                "idle-timeout" or "rate-limit" or "invalid-frame" or "input-error" or "socket-closed" => reason,
+                "idle-timeout" or "pause-expired" or "rate-limit" or "invalid-frame" or "input-error" or "socket-closed" => reason,
                 _ => "closed"
             };
-            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.2 reason={safeReason} duration={configuredSeconds}s";
+            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.3 reason={safeReason} duration={configuredSeconds}s";
             var lines = File.Exists(logPath) ? File.ReadAllLines(logPath).TakeLast(19).ToList() : [];
             lines.Add(entry);
             File.WriteAllLines(logPath, lines);
@@ -743,6 +757,7 @@ public sealed class HostWindow : Window
         "owner-revoked" => "Access stopped (desktop lock, network change, or window closed). Select Pair to start again.",
         "drag-timeout" => "Drag paused without signal for 3 seconds; button released and session closed.",
         "idle-timeout" => "No signal from phone for 20 seconds. Check Wi-Fi and pair again.",
+        "pause-expired" => "Phone stayed in background past the 30-second pause limit. Session ended safely.",
         "rate-limit" => "Input limit reached. Select Pair to start again.",
         "invalid-frame" => "Unexpected protocol frame rejected. Update both apps and pair again.",
         "input-error" => "Windows blocked desktop input (for example, an elevated window or lock screen). Pair again.",

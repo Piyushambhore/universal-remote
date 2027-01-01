@@ -46,6 +46,7 @@ internal class LiveEditor(context: Context, private val transmit: (String, Strin
                           private val error: () -> Unit) : View(context) {
     private var edit: Composition? = null
     private var armed = false
+    private var lastAutoArmEpoch = 0L
     private val ime get() = context.getSystemService(InputMethodManager::class.java)
 
     init {
@@ -53,15 +54,29 @@ internal class LiveEditor(context: Context, private val transmit: (String, Strin
         isSaveEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         contentDescription = "Start live typing in the selected computer window"
-        setOnClickListener {
-            stop()
-            if (requestFocus() && hasWindowFocus() && transmit("key", "arm")) {
-                armed = true
-                edit = Composition(transmit)
-                ime.restartInput(this)
-                ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
-            } else error()
+        setOnClickListener { armAndShow() }
+    }
+
+    fun armAndShow() {
+        stop()
+        if (requestFocus() && hasWindowFocus() && transmit("key", "arm")) {
+            armed = true
+            edit = Composition(transmit)
+            ime.restartInput(this)
+            ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+        } else error()
+    }
+
+    fun applyAutoArm(epoch: Long) {
+        if (epoch <= 0L || epoch == lastAutoArmEpoch) return
+        lastAutoArmEpoch = epoch
+        post {
+            if (isAttachedToWindow) armAndShow()
         }
+    }
+
+    fun disarm() {
+        stop()
     }
 
     private fun stop() {

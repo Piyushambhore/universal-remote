@@ -32,6 +32,35 @@ internal sealed class LiveInput(IDesktop desktop) : IDisposable
         }
     }
 
+    public void Disarm()
+    {
+        lock (gate)
+        {
+            armed = false;
+            desktop.ForgetFocus();
+        }
+    }
+
+    public void ReleaseDrag()
+    {
+        lock (gate)
+        {
+            if (!Dragging) return;
+            try
+            {
+                desktop.Apply(new Command("drag", Value: "up"));
+            }
+            catch
+            {
+                // OS denied release; clear local drag state so session does not stay wedged.
+            }
+            finally
+            {
+                Dragging = false;
+            }
+        }
+    }
+
     public void Dispose()
     {
         lock (gate)

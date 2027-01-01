@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -158,9 +159,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        remoteClient.onAppForegrounded()
+    }
+
     override fun onStop() {
         super.onStop()
-        remoteClient.disconnect("App backgrounded. Pair again for a fresh session.")
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive ?: false
+        remoteClient.onAppBackgrounded(interactive)
     }
 
     override fun onDestroy() {
@@ -175,6 +182,10 @@ private fun UniversalRemoteApp(client: RemoteClient) {
     val activity = context as? ComponentActivity
     val state by client.state.collectAsState()
     val videoState by client.videoState.collectAsState()
+    val paused by client.paused.collectAsState()
+    val autoKeyboardEnabled by client.autoKeyboardEnabled.collectAsState()
+    val editablePromptEpoch by client.editablePromptEpoch.collectAsState()
+    val keyboardDisarmEpoch by client.keyboardDisarmEpoch.collectAsState()
     val sessionEpoch = (state as? SessionState.Connected)?.epoch ?: -1
 
     var scanning by remember { mutableStateOf(false) }
@@ -261,6 +272,9 @@ private fun UniversalRemoteApp(client: RemoteClient) {
         LiveDesktopScreen(
             state = connected,
             videoState = videoState,
+            paused = paused,
+            editablePromptEpoch = editablePromptEpoch,
+            keyboardDisarmEpoch = keyboardDisarmEpoch,
             onBackToHub = {
                 client.stopDesktopView()
                 desktopFullscreen = false
@@ -280,7 +294,10 @@ private fun UniversalRemoteApp(client: RemoteClient) {
             onAbsMove = { nx, ny -> client.sendAbs(nx, ny) },
             onTapAt = { nx, ny -> client.tapAt(nx, ny) },
             onDragStartAt = { nx, ny -> client.dragStartAt(sessionEpoch, nx, ny) },
+            onScrollSample = { d -> client.onScrollSample(d) },
             onScrollStep = { d -> client.sendScroll(d) },
+            onFlushMoves = { client.flushPendingMoves() },
+            onCancelMotion = { client.cancelMotion() },
             onLive = { op, v -> client.live(sessionEpoch, op, v) },
             onToggleOrientation = { toggleOrientation() }
         )
@@ -358,6 +375,7 @@ private fun UniversalRemoteApp(client: RemoteClient) {
             ExpandedControllerSheet(
                 state = state,
                 tab = sheetTab,
+                disarmEpoch = keyboardDisarmEpoch,
                 onSelectTab = { next ->
                     if (next == SheetTab.DESKTOP) {
                         if (connected != null && "desktop1" in connected.capabilities) {
@@ -406,6 +424,8 @@ private fun UniversalRemoteApp(client: RemoteClient) {
                 state = state,
                 deviceLabel = deviceLabel,
                 onDeviceLabelChange = { deviceLabel = it.take(24) },
+                autoKeyboardEnabled = autoKeyboardEnabled,
+                onToggleAutoKeyboard = { client.setAutoKeyboardEnabled(it) },
                 lastNotice = client.lastDisconnectReason,
                 onManualConnect = { endpoint, spki, cert, ticket ->
                     try {
@@ -742,6 +762,7 @@ private fun DeviceHubView(
 private fun ExpandedControllerSheet(
     state: SessionState,
     tab: SheetTab,
+    disarmEpoch: Long,
     onSelectTab: (SheetTab) -> Unit,
     onCollapse: () -> Unit,
     onScanClick: () -> Unit,
@@ -964,7 +985,7 @@ private fun ExpandedControllerSheet(
                         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        KeyboardPanel(connected, onLive)
+                        KeyboardPanel(connected, onLive, disarmEpoch = disarmEpoch)
                     }
                 }
 
@@ -1032,6 +1053,9 @@ private fun ExpandedControllerSheet(
 private fun LiveDesktopScreen(
     state: SessionState.Connected,
     videoState: VideoUiState,
+    paused: Boolean,
+    editablePromptEpoch: Long,
+    keyboardDisarmEpoch: Long,
     onBackToHub: () -> Unit,
     onOpenTrackpad: () -> Unit,
     onRetryStream: () -> Unit,
@@ -1039,7 +1063,10 @@ private fun LiveDesktopScreen(
     onAbsMove: (Int, Int) -> Boolean,
     onTapAt: (Int, Int) -> Boolean,
     onDragStartAt: (Int, Int) -> Boolean,
+    onScrollSample: (Float) -> Unit,
     onScrollStep: (Int) -> Boolean,
+    onFlushMoves: () -> Boolean,
+    onCancelMotion: () -> Unit,
     onLive: (String, String) -> Boolean,
     onToggleOrientation: () -> Unit
 ) {
@@ -1064,6 +1091,21 @@ private fun LiveDesktopScreen(
     var controls by remember { mutableStateOf(OverlayControlsState(visible = true)) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var showKeyboard by remember { mutableStateOf(false) }
+    var pendingAutoArmEpoch by remember { mutableStateOf(0L) }
+    val arbitrator = remember { GestureArbitrator() }
+
+    LaunchedEffect(editablePromptEpoch) {
+        if (editablePromptEpoch > 0L) {
+            pendingAutoArmEpoch = editablePromptEpoch
+            showKeyboard = true
+        }
+    }
+
+    LaunchedEffect(keyboardDisarmEpoch) {
+        if (keyboardDisarmEpoch > 0L) {
+            pendingAutoArmEpoch = 0L
+        }
+    }
 
     LaunchedEffect(viewSize, videoState.width, videoState.height, fillMode, zoom) {
         val (maxX, maxY) = CoordinateMapper.maxPan(
@@ -1084,28 +1126,45 @@ private fun LiveDesktopScreen(
                     val first = awaitFirstDown()
                     first.consume()
                     var moved = false
-                    var pinched = false
+                    var multiTouch = false
                     var dragging = false
+                    var finished = false
                     val startPos = first.position
                     val startTime = first.uptimeMillis
+                    arbitrator.reset()
+                    arbitrator.onPointerUpdate(1, first.position.y, 0f)
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.size >= 2) {
-                                pinched = true
+                                multiTouch = true
+                                moved = true
                                 if (dragging) { onLive("drag", "up"); dragging = false }
-                                val zChange = event.calculateZoom()
-                                val pan = event.calculatePan()
-                                val nextZoom = (zoom * zChange).coerceIn(1f, 4f)
-                                val (maxX, maxY) = CoordinateMapper.maxPan(
-                                    viewSize.width.toFloat(), viewSize.height.toFloat(),
-                                    videoState.width, videoState.height, nextZoom, fillMode
-                                )
-                                zoom = nextZoom
-                                panX = (panX + pan.x).coerceIn(-maxX, maxX)
-                                panY = (panY + pan.y).coerceIn(-maxY, maxY)
-                            } else if (!pinched && pressed.size == 1) {
+                                val centroidY = pressed.sumOf { it.position.y.toDouble() }.toFloat() / pressed.size
+                                val p0 = pressed[0].position
+                                val p1 = pressed[1].position
+                                val spread = (p0 - p1).getDistance()
+                                val scrollDelta = arbitrator.onPointerUpdate(pressed.size, centroidY, spread)
+                                when (arbitrator.mode) {
+                                    GestureArbitrator.Mode.TWO_FINGER_SCROLL -> {
+                                        if (scrollDelta != 0f) onScrollSample(scrollDelta)
+                                    }
+                                    GestureArbitrator.Mode.TWO_FINGER_ZOOM -> {
+                                        val zChange = event.calculateZoom()
+                                        val pan = event.calculatePan()
+                                        val nextZoom = (zoom * zChange).coerceIn(1f, 4f)
+                                        val (maxX, maxY) = CoordinateMapper.maxPan(
+                                            viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                            videoState.width, videoState.height, nextZoom, fillMode
+                                        )
+                                        zoom = nextZoom
+                                        panX = (panX + pan.x).coerceIn(-maxX, maxX)
+                                        panY = (panY + pan.y).coerceIn(-maxY, maxY)
+                                    }
+                                    else -> Unit
+                                }
+                            } else if (!multiTouch && pressed.size == 1) {
                                 val lead = pressed.first()
                                 val travel = (lead.position - startPos).getDistance()
                                 val elapsed = lead.uptimeMillis - startTime
@@ -1147,18 +1206,23 @@ private fun LiveDesktopScreen(
                             }
                             event.changes.forEach { it.consume() }
                             if (pressed.isEmpty()) {
-                                if (!moved && !pinched) {
+                                if (arbitrator.mode == GestureArbitrator.Mode.TWO_FINGER_SCROLL) {
+                                    onFlushMoves()
+                                } else if (!moved && !multiTouch) {
                                     CoordinateMapper.mapTouchToNormalized(
                                         startPos.x, startPos.y,
                                         viewSize.width.toFloat(), viewSize.height.toFloat(),
                                         videoState.width, videoState.height, zoom, panX, panY, fillMode
                                     )?.let { onTapAt(it.first, it.second) }
                                 }
+                                finished = true
                                 break
                             }
                         }
                     } finally {
+                        if (!finished) onCancelMotion()
                         if (dragging) onLive("drag", "up")
+                        arbitrator.reset()
                     }
                 }
             },
@@ -1196,6 +1260,25 @@ private fun LiveDesktopScreen(
                         Text("Start streaming", fontWeight = FontWeight.SemiBold)
                     }
                 }
+            }
+        }
+
+        if (paused) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(FloatingGlass)
+                    .border(1.dp, VerifyAmber.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    "Session paused while in background",
+                    color = TextPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
 
@@ -1287,6 +1370,41 @@ private fun LiveDesktopScreen(
                 RotateIcon(TextPrimary, 18.dp)
             }
 
+            // Right-edge accessible scroll fallback pill (hidden cleanly with Hide controls).
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .safeDrawingPadding()
+                    .padding(end = 10.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(FloatingGlass)
+                    .border(1.dp, FloatingBorder, RoundedCornerShape(24.dp))
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) { onScrollStep(3) }
+                        .semantics { contentDescription = "Scroll desktop up" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("↑", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(Modifier.width(24.dp).height(1.dp).background(FloatingBorder))
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) { onScrollStep(-3) }
+                        .semantics { contentDescription = "Scroll desktop down" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("↓", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
             // Optional compact keyboard drawer above the floating toolbar
             if (showKeyboard) {
                 Column(
@@ -1303,7 +1421,12 @@ private fun LiveDesktopScreen(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    KeyboardPanel(state, onLive)
+                    KeyboardPanel(
+                        state = state,
+                        live = onLive,
+                        autoArmEpoch = pendingAutoArmEpoch,
+                        disarmEpoch = keyboardDisarmEpoch
+                    )
                 }
             }
 
@@ -1321,6 +1444,7 @@ private fun LiveDesktopScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ToolbarIconButton("Toggle keyboard", active = showKeyboard) {
+                    pendingAutoArmEpoch = 0L
                     showKeyboard = !showKeyboard
                 }
                 ToolbarIconButton("Switch to trackpad cursor", active = !showKeyboard, tintActive = ActiveBlue) {
@@ -1343,6 +1467,7 @@ private fun LiveDesktopScreen(
                     if (zoom <= 1.01f) { panX = 0f; panY = 0f }
                 }
                 ToolbarIconButton("Hide controls", active = false) {
+                    pendingAutoArmEpoch = 0L
                     showKeyboard = false
                     controls = controls.hide()
                 }
@@ -1368,6 +1493,8 @@ private fun SettingsSheet(
     state: SessionState,
     deviceLabel: String,
     onDeviceLabelChange: (String) -> Unit,
+    autoKeyboardEnabled: Boolean,
+    onToggleAutoKeyboard: (Boolean) -> Unit,
     lastNotice: String,
     onManualConnect: (String, String, String, String) -> Boolean,
     onDisconnect: () -> Unit,
@@ -1394,8 +1521,36 @@ private fun SettingsSheet(
             TactileButton("Done", "Close settings") { onClose() }
         }
         CleanField(deviceLabel, onDeviceLabelChange, "Phone display name")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(ControlSurface)
+                .border(1.dp, ControlBorder, RoundedCornerShape(12.dp))
+                .clickable(role = Role.Switch) { onToggleAutoKeyboard(!autoKeyboardEnabled) }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text("Auto keyboard", color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "Open phone keyboard after tapping a normal text field on PC (never reads text or passwords).",
+                    color = TextTertiary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp
+                )
+            }
+            Text(
+                if (autoKeyboardEnabled) "ON" else "OFF",
+                color = if (autoKeyboardEnabled) LiveGreen else TextSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
         Text(
-            "Version 0.9.2 · Private Wi-Fi · Pinned TLS. Each session requires fresh QR scan and 6-digit approval on the unlocked PC.",
+            "Version 0.9.3 · Private Wi-Fi · Pinned TLS. Each session requires fresh QR scan and 6-digit approval on the unlocked PC.",
             color = TextTertiary,
             fontSize = 12.sp,
             lineHeight = 17.sp
@@ -1512,10 +1667,18 @@ private fun ToolbarIconButton(a11y: String, active: Boolean, tintActive: Color =
 }
 
 @Composable
-private fun KeyboardPanel(state: SessionState.Connected, live: (String, String) -> Boolean) {
+private fun KeyboardPanel(
+    state: SessionState.Connected,
+    live: (String, String) -> Boolean,
+    autoArmEpoch: Long = 0L,
+    disarmEpoch: Long = 0L
+) {
     var editor by remember { mutableStateOf<LiveEditor?>(null) }
     var issue by remember { mutableStateOf(false) }
     var shift by remember { mutableStateOf(false) }
+    LaunchedEffect(disarmEpoch) {
+        if (disarmEpoch > 0L) editor?.disarm()
+    }
     Text("Tap a text field on your PC, then tap below. Do not type passwords.", color = TextSecondary, fontSize = 12.sp)
     Box(
         Modifier.fillMaxWidth().heightIn(min = 50.dp)
@@ -1523,12 +1686,16 @@ private fun KeyboardPanel(state: SessionState.Connected, live: (String, String) 
         contentAlignment = Alignment.Center
     ) {
         Text(if (issue) "Edit stopped. Tap to start again." else state.keyboard, color = if (issue) DangerText else TextPrimary, fontSize = 13.5.sp)
-        AndroidView(factory = { context ->
-            LiveEditor(context, { op, value ->
-                if (op == "key" && value == "arm") issue = false
-                live(op, value)
-            }, { issue = true }).also { editor = it }
-        }, modifier = Modifier.fillMaxWidth().height(50.dp))
+        AndroidView(
+            factory = { context ->
+                LiveEditor(context, { op, value ->
+                    if (op == "key" && value == "arm") issue = false
+                    live(op, value)
+                }, { issue = true }).also { editor = it }
+            },
+            update = { view -> view.applyAutoArm(autoArmEpoch) },
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+        )
     }
     val rows = listOf(
         listOf("Esc" to "esc", "Bksp" to "backspace", "Enter" to "enter", "Tab" to "tab"),

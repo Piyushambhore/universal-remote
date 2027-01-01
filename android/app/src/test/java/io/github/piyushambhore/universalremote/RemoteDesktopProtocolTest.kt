@@ -109,4 +109,83 @@ class RemoteDesktopProtocolTest {
         try { m.onServerMessage(grant); throw AssertionError("Accepted desktop grant without desktop1") }
         catch (_: IllegalArgumentException) {}
     }
+
+    @Test
+    fun gestureArbitratorSeparatesScrollZoomAndPreventsAccidentalTap() {
+        val arb = GestureArbitrator(scrollTriggerPx = 18f, zoomTriggerPx = 24f, pixelsPerNotch = 28f)
+        // Single finger stays ONE_FINGER and never emits scroll.
+        assertEquals(0f, arb.onPointerUpdate(1, 500f, 0f), 0.001f)
+        assertEquals(GestureArbitrator.Mode.ONE_FINGER, arb.mode)
+
+        // Two fingers swipe UP (centroidY drops from 500 -> 444): natural scroll emits negative delta (wheel down).
+        assertEquals(0f, arb.onPointerUpdate(2, 500f, 200f), 0.001f)
+        assertEquals(GestureArbitrator.Mode.TWO_FINGER_UNDECIDED, arb.mode)
+        val firstScroll = arb.onPointerUpdate(2, 472f, 202f)
+        assertEquals(GestureArbitrator.Mode.TWO_FINGER_SCROLL, arb.mode)
+        assertEquals(-1f, firstScroll, 0.001f)
+        val secondScroll = arb.onPointerUpdate(2, 444f, 201f)
+        assertEquals(-1f, secondScroll, 0.001f)
+
+        // Lifting one finger mid-scroll must stay locked in TWO_FINGER_SCROLL until all fingers lift.
+        assertEquals(0f, arb.onPointerUpdate(1, 444f, 0f), 0.001f)
+        assertEquals(GestureArbitrator.Mode.TWO_FINGER_SCROLL, arb.mode)
+        arb.onPointerUpdate(0, 0f, 0f)
+        assertEquals(GestureArbitrator.Mode.IDLE, arb.mode)
+
+        // Two fingers swipe DOWN -> positive wheel delta (wheel up).
+        arb.onPointerUpdate(2, 300f, 200f)
+        val scrollUp = arb.onPointerUpdate(2, 356f, 200f)
+        assertEquals(GestureArbitrator.Mode.TWO_FINGER_SCROLL, arb.mode)
+        assertEquals(2f, scrollUp, 0.001f)
+        arb.reset()
+
+        // Two fingers spreading apart lock to ZOOM and never emit scroll.
+        arb.onPointerUpdate(2, 400f, 150f)
+        assertEquals(0f, arb.onPointerUpdate(2, 402f, 210f), 0.001f)
+        assertEquals(GestureArbitrator.Mode.TWO_FINGER_ZOOM, arb.mode)
+        assertEquals(0f, arb.onPointerUpdate(2, 340f, 260f), 0.001f)
+    }
+
+    @Test
+    fun appLifecycleGraceEnforcesInteractiveAndTimeBounds() {
+        val grace = AppLifecycleGrace(graceMs = 30_000L)
+        // Non-interactive (screen off / locked) must fail closed immediately.
+        assertTrue(!grace.pause(nowMs = 1_000L, interactive = false, sessionRemainingSeconds = 900))
+        assertTrue(!grace.isPaused)
+
+        // Interactive pause allows resume before 30s and expires at 30s.
+        assertTrue(grace.pause(nowMs = 10_000L, interactive = true, sessionRemainingSeconds = 900))
+        assertTrue(grace.canResume(nowMs = 25_000L))
+        assertEquals(15_000L, grace.remainingMs(nowMs = 25_000L))
+        assertTrue(!grace.canResume(nowMs = 40_000L))
+        assertTrue(grace.isExpired(nowMs = 40_000L))
+
+        // Clock rewind fails closed.
+        assertTrue(!grace.canResume(nowMs = 5_000L))
+
+        // Remaining session expiry caps the grace deadline.
+        grace.reset()
+        assertTrue(grace.pause(nowMs = 1_000L, interactive = true, sessionRemainingSeconds = 10))
+        assertEquals(10_000L, grace.remainingMs(nowMs = 1_000L))
+        assertTrue(!grace.canResume(nowMs = 11_000L))
+        grace.reset()
+        assertTrue(!grace.isPaused)
+    }
+
+    @Test
+    fun encodesPauseAndParsesEditableAndBlockedFrames() {
+        assertEquals("[1,2,\"pause\",\"background\"]", WireProtocol.encodePause(2, "background"))
+        assertEquals("[1,3,\"pause\",\"resume\"]", WireProtocol.encodePause(3, "resume"))
+
+        val editableOn = WireProtocol.parseServerMessage("[1,\"editable\",1]") as ServerMessage.Editable
+        assertTrue(editableOn.editable)
+        val editableOff = WireProtocol.parseServerMessage("[1,\"editable\",0]") as ServerMessage.Editable
+        assertTrue(!editableOff.editable)
+        val blocked = WireProtocol.parseServerMessage("[1,\"blocked\",4]") as ServerMessage.Blocked
+        assertEquals(4, blocked.sequence)
+
+        // Reject malformed editable flag.
+        try { WireProtocol.parseServerMessage("[1,\"editable\",2]"); throw AssertionError("Accepted invalid editable flag") }
+        catch (_: IllegalArgumentException) {}
+    }
 }

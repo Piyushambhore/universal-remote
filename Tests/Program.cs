@@ -208,6 +208,7 @@ await Smoke.Run(revoke: true);
 await Smoke.RunV2Pinned();
 await RunDragTimeoutAndEndReasonRegression();
 await RunRemoteDesktopProtocolAndVideoRegression();
+await RunV093FixesRegression();
 return await Smoke.Run();
 
 static async Task RunRemoteDesktopProtocolAndVideoRegression()
@@ -304,7 +305,8 @@ static async Task RunRemoteDesktopProtocolAndVideoRegression()
         var desktop = new TestTarget();
         var session = new Session(desktop, (_, _, _) => Task.FromResult(true), TimeProvider.System, stop.Token,
             allowDesktop: true, monitor: primary,
-            videoCaptureOverride: (mw, mh, q) => new VideoFrame(64, 36, q, synthJpeg));
+            videoCaptureOverride: (mw, mh, q) => new VideoFrame(64, 36, q, synthJpeg),
+            editableProbe: () => false);
         await using var app = Server.Build(binding, id.Certificate, session);
         await app.StartAsync(stop.Token);
         string origin = app.Urls.Single();
@@ -355,6 +357,7 @@ static async Task RunRemoteDesktopProtocolAndVideoRegression()
         await Send(1, 2, "abs", 5000, 5000);
         await Send(1, 3, "click");
         if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected click ack");
+        if (await Recv() != "[1,\"editable\",0]") throw new Exception("Expected editable=0 probe after synthetic abs+click");
         await Send(1, 4, "desktop", "stop");
         if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected desktop stop ack");
         await Send(1, 5, "bye");
@@ -365,6 +368,170 @@ static async Task RunRemoteDesktopProtocolAndVideoRegression()
     }
 
     Console.WriteLine("PASS Remote Desktop monitor mapping, JPEG encode, desktop1 auth, /v1/video stream, replay rejection, and abs+click.");
+}
+
+static async Task RunV093FixesRegression()
+{
+    // 1. EditableFocusPolicy matrix (minimal boolean only; never reads values or passwords).
+    if (!EditableFocusPolicy.ShouldAutoOpenKeyboard(true, true, EditableFocusPolicy.ControlTypeEdit, false, false, true))
+        throw new Exception("Edit control must allow auto keyboard");
+    if (!EditableFocusPolicy.ShouldAutoOpenKeyboard(true, true, EditableFocusPolicy.ControlTypeDocument, false, false, true))
+        throw new Exception("Document control must allow auto keyboard");
+    if (!EditableFocusPolicy.ShouldAutoOpenKeyboard(true, true, EditableFocusPolicy.ControlTypeComboBox, false, false, true))
+        throw new Exception("ComboBox control must allow auto keyboard");
+    if (EditableFocusPolicy.ShouldAutoOpenKeyboard(false, true, EditableFocusPolicy.ControlTypeEdit, false, false, true))
+        throw new Exception("Opt-out must deny auto keyboard");
+    if (EditableFocusPolicy.ShouldAutoOpenKeyboard(true, false, EditableFocusPolicy.ControlTypeEdit, false, false, true))
+        throw new Exception("Missing focus must deny auto keyboard");
+    if (EditableFocusPolicy.ShouldAutoOpenKeyboard(true, true, EditableFocusPolicy.ControlTypeEdit, true, false, true))
+        throw new Exception("Password field must deny auto keyboard");
+    if (EditableFocusPolicy.ShouldAutoOpenKeyboard(true, true, EditableFocusPolicy.ControlTypeEdit, false, true, true))
+        throw new Exception("ReadOnly field must deny auto keyboard");
+    if (EditableFocusPolicy.ShouldAutoOpenKeyboard(true, true, EditableFocusPolicy.ControlTypeEdit, false, false, false))
+        throw new Exception("Disabled field must deny auto keyboard");
+    if (EditableFocusPolicy.ShouldAutoOpenKeyboard(true, true, 50000 /* Button */, false, false, true))
+        throw new Exception("Non-editable control type must deny auto keyboard");
+
+    // 2. Wire validation for pause command.
+    if (Wire.ReadCommand("[1,1,\"pause\",\"background\"]"u8.ToArray(), 1) != new Command("pause", Value: "background"))
+        throw new Exception("pause background rejected");
+    if (Wire.ReadCommand("[1,2,\"pause\",\"resume\"]"u8.ToArray(), 2) != new Command("pause", Value: "resume"))
+        throw new Exception("pause resume rejected");
+    try { Wire.ReadCommand("[1,1,\"pause\",\"forever\"]"u8.ToArray(), 1); throw new Exception("Accepted invalid pause value"); }
+    catch (InvalidDataException) { }
+
+    var primary = new MonitorInfo(0, "DISPLAY1", 0, 0, 1920, 1080, true);
+    byte[] synthJpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0xFF, 0xD9];
+
+    // 3. InputBlockedException with Safe=true keeps session alive, releases drag, sends "blocked", and notifies owner.
+    //    InputBlockedException with Safe=false fails closed immediately with "owner-revoked".
+    foreach (bool staySafe in new[] { true, false })
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var id = HostIdentity.CreateEphemeral(IPAddress.Loopback);
+        var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
+        bool safeFlag = true;
+        string notice = "";
+        var desktop = new BlockingTarget(() => { if (!staySafe) safeFlag = false; });
+        var session = new Session(desktop, (_, _, _) => Task.FromResult(true), TimeProvider.System, stop.Token,
+            safe: () => safeFlag, onNotice: n => notice = n);
+        await using var app = Server.Build(binding, id.Certificate, session);
+        await app.StartAsync(stop.Token);
+        string origin = app.Urls.Single();
+        using var ws = new System.Net.WebSockets.ClientWebSocket();
+        ws.Options.Proxy = null;
+        ws.Options.SetRequestHeader("Origin", origin);
+        ws.Options.SetRequestHeader("X-UR-Input", "live1");
+        ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+        await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
+        Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
+            System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+        async Task<string> Recv() { var b = new byte[1024]; var r = await ws.ReceiveAsync(b.AsMemory(), stop.Token); return Encoding.UTF8.GetString(b, 0, r.Count); }
+        await Send(1, "pair", session.Ticket, "BlockCheck");
+        await Recv();
+        var appMsg = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+        await Send(1, "ready", appMsg[2].GetString()!);
+        await Recv();
+        await Send(1, 1, "drag", "down");
+        if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected drag down ack");
+        desktop.BlockNext = true;
+        await Send(1, 2, "move", 5, 5);
+        if (staySafe)
+        {
+            var resp = await Recv();
+            if (!resp.Contains("\"blocked\"")) throw new Exception("Expected nonfatal blocked message, got " + resp);
+            if (notice.Length == 0) throw new Exception("Expected owner notice on blocked input");
+            if (!desktop.History.Any(c => c.Op == "drag" && c.Value == "up"))
+                throw new Exception("Expected drag release on blocked input");
+            // Session must still be alive for the next command.
+            await Send(1, 3, "status");
+            if (!(await Recv()).Contains("\"status\"")) throw new Exception("Session should stay alive after nonfatal blocked input");
+            await Send(1, 4, "bye");
+            await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        else
+        {
+            await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+            if (session.EndReason != "owner-revoked")
+                throw new Exception("Unsafe blocked input must fail closed with owner-revoked, got " + session.EndReason);
+        }
+        await app.StopAsync(stop.Token);
+    }
+
+    // 4. Pause background stops video, blocks input, resumes cleanly without replay, and editableProbe fires only after abs+click.
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var id = HostIdentity.CreateEphemeral(IPAddress.Loopback);
+        var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
+        var desktop = new TestTarget();
+        bool probeResult = true;
+        var pausedEvents = new List<bool>();
+        var session = new Session(desktop, (_, _, _) => Task.FromResult(true), TimeProvider.System, stop.Token,
+            allowDesktop: true, monitor: primary,
+            videoCaptureOverride: (mw, mh, q) => new VideoFrame(64, 36, q, synthJpeg),
+            onPaused: p => pausedEvents.Add(p),
+            editableProbe: () => probeResult,
+            allowAutoKeyboard: true,
+            pauseGraceSeconds: 2);
+        await using var app = Server.Build(binding, id.Certificate, session);
+        await app.StartAsync(stop.Token);
+        string origin = app.Urls.Single();
+        using var ws = new System.Net.WebSockets.ClientWebSocket();
+        ws.Options.Proxy = null;
+        ws.Options.SetRequestHeader("Origin", origin);
+        ws.Options.SetRequestHeader("X-UR-Input", "live1");
+        ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+        await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
+        Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
+            System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+        async Task<string> Recv() { var b = new byte[1024]; var r = await ws.ReceiveAsync(b.AsMemory(), stop.Token); return Encoding.UTF8.GetString(b, 0, r.Count); }
+        await Send(1, "pair", session.Ticket, "PauseCheck");
+        await Recv();
+        var appMsg = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+        await Send(1, "ready", appMsg[2].GetString()!);
+        await Recv();
+
+        // Start desktop stream, then pause background: ActiveVideo must be cleared.
+        await Send(1, 1, "desktop", "start");
+        if (!(await Recv()).Contains("\"desktop\"")) throw new Exception("Expected desktop grant");
+        if (session.ActiveVideo == null) throw new Exception("Expected active video");
+
+        await Send(1, 2, "pause", "background");
+        if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected pause ack");
+        if (session.ActiveVideo != null) throw new Exception("Video must stop immediately on background pause");
+
+        // Click while paused must be rejected with focus and must NOT dispatch.
+        await Send(1, 3, "click");
+        if (!(await Recv()).Contains("\"focus\"")) throw new Exception("Input while paused must be blocked");
+        if (desktop.History.Count != 0) throw new Exception("Input dispatched while paused");
+
+        // Resume within grace window.
+        await Send(1, 4, "pause", "resume");
+        if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected resume ack");
+        if (session.ActiveVideo != null) throw new Exception("Video must NOT auto-restart on resume");
+        if (!pausedEvents.SequenceEqual(new[] { true, false })) throw new Exception("Unexpected pause callback sequence");
+
+        // Editable probe fires [1, "editable", 1] after abs+click, then [1, "editable", 0] when false.
+        await Send(1, 5, "abs", 4000, 4000);
+        await Send(1, 6, "click");
+        if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected click ack");
+        if (await Recv() != "[1,\"editable\",1]") throw new Exception("Expected editable=1 after abs+click");
+
+        probeResult = false;
+        await Send(1, 7, "abs", 2000, 2000);
+        await Send(1, 8, "click");
+        if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected second click ack");
+        if (await Recv() != "[1,\"editable\",0]") throw new Exception("Expected editable=0 after non-editable tap");
+
+        // Pause again and stay silent past 2s grace: must expire with pause-expired.
+        await Send(1, 9, "pause", "background");
+        if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected second pause ack");
+        await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+        if (session.EndReason != "pause-expired") throw new Exception("Expected pause-expired, got " + session.EndReason);
+        await app.StopAsync(stop.Token);
+    }
+
+    Console.WriteLine("PASS v0.9.3 editable policy, nonfatal blocked vs unsafe revoke, pause/resume, editable signal, and pause-expired.");
 }
 
 static async Task RunDragTimeoutAndEndReasonRegression()
@@ -432,4 +599,22 @@ sealed class TestTarget : IDesktop
     public List<Command> History = [];
     public bool Focus(bool capture) => Selected;
     public void Apply(Command command) => History.Add(command);
+}
+
+sealed class BlockingTarget(Action onBlock) : IDesktop
+{
+    public string Platform => "Fixture";
+    public bool BlockNext;
+    public List<Command> History = [];
+    public bool Focus(bool capture) => true;
+    public void Apply(Command command)
+    {
+        if (BlockNext)
+        {
+            BlockNext = false;
+            onBlock();
+            throw new InputBlockedException("Synthetic blocked input");
+        }
+        History.Add(command);
+    }
 }

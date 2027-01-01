@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace UniversalRemote;
 
+public sealed class InputBlockedException(string message) : InvalidOperationException(message);
+
 public sealed class NativeDesktop : IDesktop
 {
     public string Platform => OperatingSystem.IsWindows() ? "Windows" : "macOS";
@@ -160,6 +162,6 @@ public sealed class NativeDesktop : IDesktop
             send([events[3]]);
         }
         else if (count < events.Length && (count & 1) != 0) send([events[count]]);
-        throw new InvalidOperationException();
+        throw new InputBlockedException("Target window blocked synthetic input.");
     }
 }

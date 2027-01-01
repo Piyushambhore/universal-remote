@@ -72,6 +72,7 @@ public static class Wire
                 "key" when Key(value) => new("key", Value: value),
                 "drag" when value is "down" or "up" => new("drag", Value: value),
                 "desktop" when value is "start" or "stop" => new("desktop", Value: value),
+                "pause" when value is "background" or "resume" => new("pause", Value: value),
                 "media" when value is "toggle" or "up" or "down" or "mute" => new("media", Value: value),
                 "launch" when value == "calculator" => new("launch", Value: value),
                 _ => throw new InvalidDataException()

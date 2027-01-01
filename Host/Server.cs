@@ -12,8 +12,12 @@ namespace UniversalRemote;
 public sealed class Session(IDesktop desktop, Func<string, string, CancellationToken, Task<bool>> approve,
     TimeProvider clock, CancellationToken ownerStop, Action<string>? connected = null, Func<bool>? safe = null, int duration = 900,
     bool allowDesktop = false, MonitorInfo? monitor = null, Action<VideoStats>? onVideoStats = null,
-    Func<int, int, int, VideoFrame>? videoCaptureOverride = null)
+    Func<int, int, int, VideoFrame>? videoCaptureOverride = null,
+    Action<bool>? onPaused = null, Action<string>? onNotice = null,
+    Func<bool>? editableProbe = null, bool allowAutoKeyboard = true, int pauseGraceSeconds = 30)
 {
+    public const int DefaultPauseGraceSeconds = 30;
+    readonly int pauseGrace = Math.Clamp(pauseGraceSeconds, 1, DefaultPauseGraceSeconds);
     public int Seconds { get; private set; } = 900;
     public string EndReason { get; private set; } = "";
     public bool AllowDesktop { get; } = allowDesktop;
@@ -95,12 +99,18 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
             var media = new Bucket(5, 5, clock);
             // Reuse one receive deadline for this socket. Never extend the absolute session limit.
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            bool paused = false;
+            long pauseStamp = 0;
+            DateTimeOffset pauseUtc = default;
+            bool lastWasAbs = false;
             for (int seq = 1; ; seq++)
             {
                 var last = clock.GetTimestamp();
                 var lastUtc = clock.GetUtcNow();
                 bool dragging = stream?.Dragging == true;
-                int timeout = dragging ? 3 : 20;
+                int timeout = paused
+                    ? Math.Max(1, Math.Min(pauseGrace, pauseGrace - (int)clock.GetElapsedTime(pauseStamp).TotalSeconds))
+                    : dragging ? 3 : 20;
                 idle.CancelAfter(TimeSpan.FromSeconds(timeout));
                 ReadOnlyMemory<byte> bytes;
                 try
@@ -110,25 +120,61 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                 catch (Exception) when (idle.IsCancellationRequested && !ownerStop.IsCancellationRequested && Safe &&
                     (Seconds == 0 || Within(since, startedUtc, Seconds)) && clock.GetElapsedTime(last).TotalSeconds >= timeout - 0.2)
                 {
-                    SetReason(dragging ? "drag-timeout" : "idle-timeout");
+                    SetReason(paused ? "pause-expired" : dragging ? "drag-timeout" : "idle-timeout");
                     return;
                 }
                 if (ownerStop.IsCancellationRequested || !Safe) { SetReason("owner-revoked"); return; }
                 if (Seconds != 0 && !Within(since, startedUtc, Seconds)) { SetReason("session-expired"); return; }
-                if (!Within(last, lastUtc, timeout)) { SetReason(dragging ? "drag-timeout" : "idle-timeout"); return; }
+                if (paused && !Within(pauseStamp, pauseUtc, pauseGrace)) { SetReason("pause-expired"); return; }
+                if (!Within(last, lastUtc, timeout)) { SetReason(paused ? "pause-expired" : dragging ? "drag-timeout" : "idle-timeout"); return; }
                 if (!input.Take()) { SetReason("rate-limit"); return; }
                 var cmd = Wire.ReadCommand(bytes, seq);
                 int seconds = Seconds == 0 ? 0 : Seconds - (int)clock.GetElapsedTime(since).TotalSeconds;
                 if (Seconds != 0 && seconds <= 0) { SetReason("session-expired"); return; }
                 if (cmd.Op == "bye") { SetReason("client-bye"); return; }
-                if (!live && cmd.Op is "key" or "drag" or "abs" or "desktop") { SetReason("invalid-frame"); return; }
+                if (!live && cmd.Op is "key" or "drag" or "abs" or "desktop" or "pause") { SetReason("invalid-frame"); return; }
                 if (cmd.Op == "status")
                 {
                     await Send(socket, new object[] { 1, "status", seconds }, stop.Token);
                     continue;
                 }
+                if (cmd.Op == "pause")
+                {
+                    if (cmd.Value == "background")
+                    {
+                        StopVideo();
+                        stream?.ReleaseDrag();
+                        stream?.Disarm();
+                        lastWasAbs = false;
+                        paused = true;
+                        pauseStamp = clock.GetTimestamp();
+                        pauseUtc = clock.GetUtcNow();
+                        onPaused?.Invoke(true);
+                        await Send(socket, new object[] { 1, "ack", seq }, stop.Token);
+                    }
+                    else
+                    {
+                        if (!Safe) { SetReason("owner-revoked"); return; }
+                        if (paused && !Within(pauseStamp, pauseUtc, pauseGrace)) { SetReason("pause-expired"); return; }
+                        if (paused)
+                        {
+                            paused = false;
+                            onPaused?.Invoke(false);
+                        }
+                        await Send(socket, new object[] { 1, "ack", seq }, stop.Token);
+                    }
+                    continue;
+                }
+                if (paused)
+                {
+                    // Block all capture and input while Android is backgrounded.
+                    if (live && cmd.Op is "key" or "text" or "drag" or "click" or "rclick" or "desktop")
+                        await Send(socket, new object[] { 1, "focus", seq }, stop.Token);
+                    continue;
+                }
                 if (cmd.Op == "desktop")
                 {
+                    lastWasAbs = false;
                     if (!AllowDesktop || SelectedMonitor == null)
                     {
                         await Send(socket, new object[] { 1, "focus", seq }, stop.Token);
@@ -156,16 +202,42 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                     continue;
                 }
                 stop.Token.ThrowIfCancellationRequested();
-                if (stream == null) desktop.Apply(cmd);
-                else
+                bool probeAfterClick = live && AllowDesktop && allowAutoKeyboard && cmd.Op == "click" && lastWasAbs;
+                lastWasAbs = cmd.Op == "abs";
+                bool applied = false;
+                try
                 {
-                    if (!stream.TryApply(cmd))
+                    if (stream == null) { desktop.Apply(cmd); applied = true; }
+                    else
                     {
-                        await Send(socket, new object[] { 1, "focus", seq }, stop.Token);
-                        continue;
+                        if (!stream.TryApply(cmd))
+                        {
+                            await Send(socket, new object[] { 1, "focus", seq }, stop.Token);
+                            continue;
+                        }
+                        applied = true;
+                        if (cmd.Op is "key" or "text" or "drag" or "click" or "rclick")
+                            await Send(socket, new object[] { 1, "ack", seq }, stop.Token);
                     }
-                    if (cmd.Op is "key" or "text" or "drag" or "click" or "rclick")
-                        await Send(socket, new object[] { 1, "ack", seq }, stop.Token);
+                }
+                catch (InputBlockedException)
+                {
+                    if (ownerStop.IsCancellationRequested || !Safe) { SetReason("owner-revoked"); return; }
+                    stream?.ReleaseDrag();
+                    stream?.Disarm();
+                    lastWasAbs = false;
+                    onNotice?.Invoke("Input blocked by this Windows window (Settings or elevated app). Session stays active.");
+                    if (live) await Send(socket, new object[] { 1, "blocked", seq }, stop.Token);
+                    continue;
+                }
+                if (applied && probeAfterClick)
+                {
+                    try { await Task.Delay(80, stop.Token); } catch (OperationCanceledException) { throw; }
+                    if (!paused && Safe && !stop.IsCancellationRequested)
+                    {
+                        bool editable = (editableProbe ?? EditableFocus.IsFocusedEditable)();
+                        await Send(socket, new object[] { 1, "editable", editable ? 1 : 0 }, stop.Token);
+                    }
                 }
             }
         }

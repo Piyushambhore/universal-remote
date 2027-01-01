@@ -24,6 +24,8 @@ sealed interface ServerMessage {
     data class Online(val platform: String, val capabilities: Set<String>, val seconds: Int) : ServerMessage
     data class Status(val seconds: Int) : ServerMessage
     data class Receipt(val sequence: Int, val accepted: Boolean) : ServerMessage
+    data class Blocked(val sequence: Int) : ServerMessage
+    data class Editable(val editable: Boolean) : ServerMessage
     data class Desktop(val token: String, val width: Int, val height: Int, val monitorIndex: Int) : ServerMessage
     data object Slow : ServerMessage
 }
@@ -69,6 +71,12 @@ object WireProtocol {
         require(sequence >= 1) { "Invalid sequence." }
         require(action == "start" || action == "stop") { "Invalid desktop action." }
         return checkSize(JSONArray().put(VERSION).put(sequence).put("desktop").put(action).toString())
+    }
+
+    fun encodePause(sequence: Int, action: String): String {
+        require(sequence >= 1) { "Invalid sequence." }
+        require(action == "background" || action == "resume") { "Invalid pause action." }
+        return checkSize(JSONArray().put(VERSION).put(sequence).put("pause").put(action).toString())
     }
 
     fun encodeClick(sequence: Int): String {
@@ -180,6 +188,16 @@ object WireProtocol {
                 require(arr.length() == 3 && seq is Int && seq > 0)
                 ServerMessage.Receipt(seq, kind == "ack")
             }
+            "blocked" -> {
+                val seq = arr.get(2)
+                require(arr.length() == 3 && seq is Int && seq > 0)
+                ServerMessage.Blocked(seq)
+            }
+            "editable" -> {
+                val flag = arr.get(2)
+                require(arr.length() == 3 && flag is Int && (flag == 0 || flag == 1))
+                ServerMessage.Editable(flag == 1)
+            }
             "desktop" -> {
                 require(arr.length() == 6) { "Invalid desktop grant frame." }
                 val token = arr.get(2)
@@ -262,6 +280,14 @@ class ProtocolStateMachine {
             require(phase == Phase.CONNECTED && "live1" in capabilities && msg.sequence <= sequence)
             null
         }
+        is ServerMessage.Blocked -> {
+            require(phase == Phase.CONNECTED && "live1" in capabilities && msg.sequence <= sequence)
+            null
+        }
+        is ServerMessage.Editable -> {
+            require(phase == Phase.CONNECTED && "live1" in capabilities)
+            null
+        }
         is ServerMessage.Desktop -> {
             require(phase == Phase.CONNECTED && "desktop1" in capabilities)
             null
@@ -300,6 +326,8 @@ internal class Receipts {
         require(pending.peekFirst()?.sequence == sequence)
         return pending.removeFirst().type
     }
+    fun takeIfMatches(sequence: Int): String? =
+        if (pending.peekFirst()?.sequence == sequence) pending.removeFirst().type else null
     fun expired(now: Long) = pending.peekFirst()?.let { now - it.sent >= 3000L } ?: false
     fun reset() = pending.clear()
 }
@@ -408,4 +436,128 @@ data class OverlayControlsState(val visible: Boolean = true) {
     fun hide() = copy(visible = false)
     fun show() = copy(visible = true)
     fun toggle() = copy(visible = !visible)
+}
+
+/**
+ * Pure gesture arbitrator for Live Desktop. Separates one-finger tap/drag/pan
+ * from two-finger natural vertical scrolling and two-finger pinch zoom.
+ * Once two fingers lock to scroll or zoom, lifting one finger does not trigger
+ * accidental clicks or drags until all fingers leave the screen.
+ */
+class GestureArbitrator(
+    private val scrollTriggerPx: Float = 18f,
+    private val zoomTriggerPx: Float = 24f,
+    private val pixelsPerNotch: Float = 28f
+) {
+    enum class Mode { IDLE, ONE_FINGER, TWO_FINGER_UNDECIDED, TWO_FINGER_SCROLL, TWO_FINGER_ZOOM }
+
+    var mode: Mode = Mode.IDLE
+        private set
+    private var startCentroidY = 0f
+    private var startSpread = 0f
+    private var lastCentroidY = 0f
+
+    /**
+     * Updates the gesture state and returns a natural vertical wheel delta
+     * (negative when fingers swipe up -> Windows wheel down; positive when fingers
+     * swipe down -> Windows wheel up) while in [Mode.TWO_FINGER_SCROLL].
+     */
+    fun onPointerUpdate(fingerCount: Int, centroidY: Float, spread: Float): Float {
+        if (fingerCount <= 0) {
+            reset()
+            return 0f
+        }
+        if (fingerCount == 1) {
+            if (mode == Mode.IDLE) mode = Mode.ONE_FINGER
+            return 0f
+        }
+        if (mode == Mode.IDLE || mode == Mode.ONE_FINGER) {
+            mode = Mode.TWO_FINGER_UNDECIDED
+            startCentroidY = centroidY
+            lastCentroidY = centroidY
+            startSpread = spread
+            return 0f
+        }
+        if (mode == Mode.TWO_FINGER_UNDECIDED) {
+            val dyFromStart = centroidY - startCentroidY
+            val dSpreadFromStart = spread - startSpread
+            val absDy = kotlin.math.abs(dyFromStart)
+            val absSpread = kotlin.math.abs(dSpreadFromStart)
+            if (absDy >= scrollTriggerPx && absDy > absSpread * 1.4f) {
+                mode = Mode.TWO_FINGER_SCROLL
+                val delta = (centroidY - lastCentroidY) / pixelsPerNotch
+                lastCentroidY = centroidY
+                return delta
+            }
+            if (absSpread >= zoomTriggerPx && absSpread > absDy * 1.2f) {
+                mode = Mode.TWO_FINGER_ZOOM
+                lastCentroidY = centroidY
+                return 0f
+            }
+            return 0f
+        }
+        if (mode == Mode.TWO_FINGER_SCROLL) {
+            val dy = centroidY - lastCentroidY
+            lastCentroidY = centroidY
+            return dy / pixelsPerNotch
+        }
+        lastCentroidY = centroidY
+        return 0f
+    }
+
+    fun reset() {
+        mode = Mode.IDLE
+        startCentroidY = 0f
+        startSpread = 0f
+        lastCentroidY = 0f
+    }
+}
+
+/**
+ * Bounded in-memory grace period for brief Android app switches while the screen
+ * stays interactive. Never persists state, never extends session expiry, and
+ * fails closed when the screen turns off or the grace deadline elapses.
+ */
+class AppLifecycleGrace(private val graceMs: Long = GRACE_MS) {
+    companion object {
+        const val GRACE_MS = 30_000L
+    }
+
+    private var paused = false
+    private var pausedAtMs = 0L
+    private var deadlineMs = 0L
+
+    val isPaused: Boolean get() = paused
+
+    fun pause(nowMs: Long, interactive: Boolean, sessionRemainingSeconds: Int): Boolean {
+        if (!interactive) {
+            reset()
+            return false
+        }
+        val maxGrace = if (sessionRemainingSeconds <= 0) graceMs
+        else minOf(graceMs, sessionRemainingSeconds * 1000L)
+        if (maxGrace <= 0L) {
+            reset()
+            return false
+        }
+        paused = true
+        pausedAtMs = nowMs
+        deadlineMs = nowMs + maxGrace
+        return true
+    }
+
+    fun canResume(nowMs: Long): Boolean =
+        paused && nowMs >= pausedAtMs && nowMs < deadlineMs
+
+    fun isExpired(nowMs: Long): Boolean =
+        paused && (nowMs < pausedAtMs || nowMs >= deadlineMs)
+
+    fun remainingMs(nowMs: Long): Long =
+        if (!paused || nowMs < pausedAtMs) 0L else (deadlineMs - nowMs).coerceAtLeast(0L)
+
+    fun reset() {
+        paused = false
+        pausedAtMs = 0L
+        deadlineMs = 0L
+    }
 }
