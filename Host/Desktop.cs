@@ -61,6 +61,8 @@ public sealed class NativeDesktop : IDesktop
     }
     [DllImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     static extern bool GetGUIThreadInfo(uint thread, ref FocusInfo info);
+    [DllImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    static extern nint GetForegroundWindow();
 
     (nint Window, nint Control) target;
     MonitorInfo? selectedMonitor;
@@ -69,10 +71,19 @@ public sealed class NativeDesktop : IDesktop
     {
         if (OperatingSystem.IsMacOS()) return MacEvent(capture ? -3 : -4, 0, 0, "") == 1;
         var info = new FocusInfo { Size = Marshal.SizeOf<FocusInfo>() };
-        if (!GetGUIThreadInfo(0, ref info) || info.Active == 0 || info.Focus == 0 || info.Menu != 0)
-            return false;
-        if (capture) target = (info.Active, info.Focus);
-        return target == (info.Active, info.Focus);
+        bool hasGui = GetGUIThreadInfo(0, ref info);
+        if (hasGui && info.Menu != 0) return false;
+        if (hasGui && info.Active != 0 && info.Focus != 0)
+        {
+            if (capture) target = (info.Active, info.Focus);
+            return target == (info.Active, info.Focus);
+        }
+        // WinUI3 / Windows 11 Search / Chromium islands can report Focus == 0 while active.
+        // Stay strictly pinned to the exact foreground window and require an editable non-password UIA control.
+        nint fg = GetForegroundWindow();
+        if (fg == 0 || !EditableFocus.IsFocusedEditable()) return false;
+        if (capture) target = (fg, 0);
+        return target == (fg, 0);
     }
 
     public void ForgetFocus()

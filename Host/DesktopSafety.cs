@@ -37,6 +37,9 @@ sealed class DesktopSafety : IDisposable
     readonly OwnerPulse pulse = new(TimeProvider.System);
     readonly int generation;
     readonly System.Net.IPAddress? boundAddress;
+    string revokeReason = "";
+
+    public string RevokeReason => Volatile.Read(ref revokeReason);
 
     public DesktopSafety(CancellationTokenSource lifetime, System.Net.IPAddress? boundAddress = null)
     {
@@ -55,15 +58,21 @@ sealed class DesktopSafety : IDisposable
         catch { Dispose(); throw; }
     }
 
-    void Revoke()
+    public void MarkOwnerClosed() => SetReason("window-closed");
+
+    void SetReason(string reason) => Interlocked.CompareExchange(ref revokeReason, reason, "");
+
+    void Revoke(string reason)
     {
+        SetReason(reason);
         try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
     }
+
     void Network(object? sender, EventArgs e)
     {
         if (boundAddress != null && !System.Net.IPAddress.IsLoopback(boundAddress) && IsBoundAddressActive(boundAddress))
             return;
-        Revoke();
+        Revoke("network-changed");
     }
 
     internal static bool IsBoundAddressActive(System.Net.IPAddress expected)
@@ -83,25 +92,54 @@ sealed class DesktopSafety : IDisposable
         }
         catch { return false; }
     }
-    void Switch(object sender, SessionSwitchEventArgs e) => Revoke();
+
+    void Switch(object sender, SessionSwitchEventArgs e) => Revoke("session-locked");
+
     void Power(object sender, PowerModeChangedEventArgs e)
     {
-        if (OperatingSystem.IsWindows() && e.Mode != PowerModes.StatusChange) Revoke();
+        if (OperatingSystem.IsWindows() && e.Mode != PowerModes.StatusChange) Revoke("power-change");
     }
-    public bool Refresh() => pulse.Refresh() && Safe();
-    public bool Safe() => !lifetime.IsCancellationRequested && pulse.Current() &&
-        (OperatingSystem.IsWindows() ? DefaultDesktop() :
-            generation > 0 && NativeDesktop.MacEpoch() == generation);
 
-    static bool DefaultDesktop()
+    public bool Refresh() => pulse.Refresh() && Safe();
+
+    public bool Safe()
+    {
+        if (lifetime.IsCancellationRequested)
+        {
+            SetReason("window-closed");
+            return false;
+        }
+        if (!pulse.Current())
+        {
+            SetReason("safety-unknown");
+            return false;
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            var desk = CheckDefaultDesktop();
+            if (desk == DesktopState.Default) return true;
+            SetReason(desk == DesktopState.NonDefault ? "secure-desktop" : "safety-unknown");
+            return false;
+        }
+        if (generation > 0 && NativeDesktop.MacEpoch() == generation) return true;
+        SetReason("safety-unknown");
+        return false;
+    }
+
+    enum DesktopState { Default, NonDefault, Unknown }
+
+    static DesktopState CheckDefaultDesktop()
     {
         var handle = OpenInputDesktop(0, false, 1);
-        if (handle == 0) return false;
+        if (handle == 0) return DesktopState.Unknown;
         try
         {
             var name = new byte[64];
-            return GetUserObjectInformationW(handle, 2, name, 64, out uint size) &&
-                size == 16 && MemoryMarshal.Cast<byte, char>(name.AsSpan(0, 16)).SequenceEqual("Default\0");
+            if (!GetUserObjectInformationW(handle, 2, name, 64, out uint size) || size == 0 || size > 64)
+                return DesktopState.Unknown;
+            return size == 16 && MemoryMarshal.Cast<byte, char>(name.AsSpan(0, 16)).SequenceEqual("Default\0")
+                ? DesktopState.Default
+                : DesktopState.NonDefault;
         }
         finally { CloseDesktop(handle); }
     }

@@ -520,7 +520,7 @@ class GestureArbitrator(
  */
 class AppLifecycleGrace(private val graceMs: Long = GRACE_MS) {
     companion object {
-        const val GRACE_MS = 30_000L
+        const val GRACE_MS = 60_000L
     }
 
     private var paused = false

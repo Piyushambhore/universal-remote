@@ -1,6 +1,7 @@
 package io.github.piyushambhore.universalremote
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -167,7 +168,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         val interactive = getSystemService(PowerManager::class.java)?.isInteractive ?: false
-        remoteClient.onAppBackgrounded(interactive)
+        val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: true
+        remoteClient.onAppBackgrounded(interactive, isLocked = locked)
     }
 
     override fun onDestroy() {
@@ -1405,15 +1407,16 @@ private fun LiveDesktopScreen(
                 }
             }
 
-            // Optional compact keyboard drawer above the floating toolbar
+            // Optional compact keyboard drawer above the floating toolbar (imePadding keeps it above soft keyboard).
             if (showKeyboard) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .safeDrawingPadding()
+                        .imePadding()
                         .padding(start = 16.dp, end = 16.dp, bottom = 84.dp)
                         .fillMaxWidth()
-                        .heightIn(max = 220.dp)
+                        .heightIn(max = 250.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(FloatingGlass)
                         .border(1.dp, FloatingBorder, RoundedCornerShape(20.dp))
@@ -1435,6 +1438,7 @@ private fun LiveDesktopScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .safeDrawingPadding()
+                    .imePadding()
                     .padding(bottom = 14.dp)
                     .clip(CircleShape)
                     .background(FloatingGlass)
@@ -1550,7 +1554,7 @@ private fun SettingsSheet(
             )
         }
         Text(
-            "Version 0.9.3 · Private Wi-Fi · Pinned TLS. Each session requires fresh QR scan and 6-digit approval on the unlocked PC.",
+            "Version 0.9.4 · Private Wi-Fi or owner-managed VPN · Pinned TLS. Each session requires fresh QR scan and 6-digit approval on the unlocked PC.",
             color = TextTertiary,
             fontSize = 12.sp,
             lineHeight = 17.sp
@@ -1679,7 +1683,17 @@ private fun KeyboardPanel(
     LaunchedEffect(disarmEpoch) {
         if (disarmEpoch > 0L) editor?.disarm()
     }
-    Text("Tap a text field on your PC, then tap below. Do not type passwords.", color = TextSecondary, fontSize = 12.sp)
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text("Tap a text field on PC, then tap Type. Never type passwords.", color = TextSecondary, fontSize = 11.5.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
+        TactileButton("Type", "Open phone keyboard") {
+            issue = false
+            editor?.armAndShow(retryIfWindowSettling = true)
+        }
+    }
     Box(
         Modifier.fillMaxWidth().heightIn(min = 50.dp)
             .clip(RoundedCornerShape(14.dp)).background(PlaceholderSurface).border(1.dp, ControlBorder, RoundedCornerShape(14.dp)),

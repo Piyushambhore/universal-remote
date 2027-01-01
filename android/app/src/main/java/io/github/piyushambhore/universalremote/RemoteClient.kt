@@ -42,6 +42,7 @@ class RemoteClient(
     private val lock = Any()
     private val lifecycleGrace = AppLifecycleGrace()
     private var pauseExpireTask: ScheduledFuture<*>? = null
+    private var resumeDesktopAfterPause = false
     private var lastTapAtMs: Long = 0L
     private var epoch = 0L
     private val receipts = Receipts()
@@ -79,6 +80,7 @@ class RemoteClient(
             .header("Host", payload.authority)
             .header("Origin", payload.origin)
             .header("X-UR-Input", "live1")
+            .header("X-UR-Proto", "2")
             .build()
 
         machine.beginPairing()
@@ -164,7 +166,7 @@ class RemoteClient(
         if (!enabled) _keyboardDisarmEpoch.value += 1
     }
 
-    fun onAppBackgrounded(screenInteractive: Boolean) {
+    fun onAppBackgrounded(screenInteractive: Boolean, isLocked: Boolean = false, viewingDesktop: Boolean = false) {
         synchronized(lock) {
             val ws = activeSocket ?: return
             if (machine.phase != ProtocolStateMachine.Phase.CONNECTED) {
@@ -172,9 +174,11 @@ class RemoteClient(
                 return
             }
             if (_paused.value) return
-            if (!screenInteractive) {
+            if (!screenInteractive || isLocked) {
                 val graceful = ws.queueSize() == 0L && ws.send(machine.nextCommand { WireProtocol.encodeBye(it) })
-                disconnectInternal("Screen turned off. Pair again for a fresh session.", graceful)
+                val msg = if (isLocked) "Device locked. Pair again for a fresh session."
+                else "Screen turned off. Pair again for a fresh session."
+                disconnectInternal(msg, graceful)
                 return
             }
             val current = _state.value as? SessionState.Connected ?: return
@@ -182,6 +186,7 @@ class RemoteClient(
                 disconnectInternal("Session ended. Pair again for a fresh session.")
                 return
             }
+            resumeDesktopAfterPause = viewingDesktop || videoState.value.streaming || videoState.value.connecting
             videoClient.stop("Paused while app is in background.")
             cancelMotion()
             if (dragging && !releaseDragBeforeOtherCommand()) return
@@ -192,13 +197,13 @@ class RemoteClient(
             watchdog = null
             if (!sendPauseCommand(ws, "background")) return
             _paused.value = true
-            setConnectedNotice("Paused in background. Return within 30s to resume.")
+            setConnectedNotice("Paused in background. Return within 60s to resume.")
             val remain = lifecycleGrace.remainingMs(clockMillis()).coerceAtLeast(1L)
             pauseExpireTask?.cancel(false)
             pauseExpireTask = scheduler.schedule({
                 synchronized(lock) {
                     if (activeSocket === ws && _paused.value) {
-                        disconnectInternal("App remained in background past 30s grace limit. Pair again.")
+                        disconnectInternal("App remained in background past 60s grace limit. Pair again.")
                     }
                 }
             }, remain, TimeUnit.MILLISECONDS)
@@ -214,7 +219,7 @@ class RemoteClient(
                 return
             }
             if (!lifecycleGrace.canResume(clockMillis())) {
-                disconnectInternal("Background grace expired. Pair again.")
+                disconnectInternal("Background grace expired (60s). Pair again.")
                 return
             }
             pauseExpireTask?.cancel(false)
@@ -233,7 +238,10 @@ class RemoteClient(
                 { sendStatusHeartbeat(ws) },
                 5, 5, TimeUnit.SECONDS
             )
-            setConnectedNotice("Session resumed. Video stays stopped until you open it.")
+            setConnectedNotice(
+                if (resumeDesktopAfterPause) "Resuming Live Desktop…"
+                else "Session resumed."
+            )
         }
     }
 
@@ -249,7 +257,7 @@ class RemoteClient(
             return false
         }
         try {
-            receipts.record(machine.sequence, "pause", now())
+            receipts.record(machine.sequence, if (action == "resume") "pause_resume" else "pause_bg", now())
         } catch (_: IllegalArgumentException) {
             disconnectInternal("Too many unconfirmed actions. Pair again.")
             return false
@@ -445,6 +453,7 @@ class RemoteClient(
         lifecycleGrace.reset()
         pauseExpireTask?.cancel(false)
         pauseExpireTask = null
+        resumeDesktopAfterPause = false
         _paused.value = false
         _keyboardDisarmEpoch.value += 1
         lastTapAtMs = 0L
@@ -483,11 +492,19 @@ class RemoteClient(
 
     private fun describeHostCloseReason(raw: String): String = when (raw) {
         "client-bye" -> "Session ended cleanly."
+        "client-aborted" -> "Connection dropped while app was backgrounded or network reset (client-aborted). Pair again."
+        "send-timeout" -> "Network stalled sending data to phone (send-timeout). Pair again."
         "session-expired" -> "Session duration ended on your computer. Pair again for a new session."
+        "window-closed" -> "Computer stopped access (window closed or Cancel pressed). Pair again."
+        "secure-desktop" -> "Computer switched to a UAC or secure desktop (secure-desktop). Pair again."
+        "session-locked" -> "Computer was locked or switched user (session-locked). Unlock and pair again."
+        "power-change" -> "Computer went to sleep or changed power state (power-change). Pair again."
+        "network-changed" -> "Computer Wi-Fi address changed or dropped (network-changed). Pair again."
+        "safety-unknown" -> "Computer desktop safety state could not be verified (safety-unknown). Pair again."
         "owner-revoked" -> "Computer stopped access (window closed, locked, or Wi-Fi changed). Pair again."
         "drag-timeout" -> "Host released a paused drag after 3 seconds without signal (drag-timeout)."
         "idle-timeout" -> "No signal reached your computer for 20 seconds (idle-timeout)."
-        "pause-expired" -> "App stayed in background past the 30-second pause limit (pause-expired)."
+        "pause-expired" -> "App stayed in background past the 60-second pause limit (pause-expired)."
         "rate-limit" -> "Input limit reached on your computer (rate-limit). Pair again."
         "invalid-frame" -> "Computer rejected an unexpected message (invalid-frame)."
         "input-error" -> "Windows blocked desktop input (elevated window or lock screen)."
@@ -569,9 +586,18 @@ class RemoteClient(
                             if (!msg.accepted) {
                                 // Focus changed or no editable field selected: disarm typing ONLY.
                                 // Never kill the entire remote session on a harmless focus check.
+                                if (type == "pause_resume") {
+                                    disconnectInternal("Could not resume paused session. Pair again.")
+                                    return
+                                }
                                 _keyboardDisarmEpoch.value += 1
                                 keyboard("Select a text field on your computer, then tap here.")
                                 setConnectedNotice("Typing paused: click a text field on your computer first.")
+                            } else if (type == "pause_resume") {
+                                if (resumeDesktopAfterPause && "desktop1" in machine.capabilities && !_paused.value) {
+                                    resumeDesktopAfterPause = false
+                                    startDesktopView()
+                                }
                             } else if (type in setOf("text", "arm", "key")) {
                                 keyboard(if (type == "arm") "Ready to type" else "Input confirmed")
                             }
@@ -585,7 +611,7 @@ class RemoteClient(
                         }
                         is ServerMessage.Editable -> {
                             if (msg.editable && _autoKeyboardEnabled.value && !_paused.value &&
-                                (clockMillis() - lastTapAtMs) in 0L..2500L) {
+                                (clockMillis() - lastTapAtMs) in 0L..3000L) {
                                 _editablePromptEpoch.value += 1
                             } else if (!msg.editable) {
                                 _keyboardDisarmEpoch.value += 1

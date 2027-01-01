@@ -9,6 +9,8 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 // The editor owns only the current, uncommitted IME composition. A correction
 // to a committed range cannot be mapped reliably to a remote text selection.
@@ -42,40 +44,76 @@ internal class Composition(private val emit: (String, String) -> Boolean) {
 }
 
 // No editable history, saved view state, surrounding text, or autofill.
-internal class LiveEditor(context: Context, private val transmit: (String, String) -> Boolean,
-                          private val error: () -> Unit) : View(context) {
+internal class LiveEditor(
+    context: Context,
+    private val transmit: (String, String) -> Boolean,
+    private val error: () -> Unit
+) : View(context) {
     private var edit: Composition? = null
     private var armed = false
     private var lastAutoArmEpoch = 0L
+    private var armAttempts = 0
     private val ime get() = context.getSystemService(InputMethodManager::class.java)
 
     init {
+        isFocusable = true
         isFocusableInTouchMode = true
         isSaveEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         contentDescription = "Start live typing in the selected computer window"
-        setOnClickListener { armAndShow() }
+        setOnClickListener { armAndShow(retryIfWindowSettling = true) }
     }
 
-    fun armAndShow() {
+    fun armAndShow(retryIfWindowSettling: Boolean = true) {
+        if (!isAttachedToWindow) return
+        if (!hasWindowFocus()) {
+            if (retryIfWindowSettling && armAttempts < 5) {
+                armAttempts++
+                postDelayed({ armAndShow(retryIfWindowSettling = true) }, 80L)
+            } else {
+                error()
+            }
+            return
+        }
+        armAttempts = 0
         stop()
-        if (requestFocus() && hasWindowFocus() && transmit("key", "arm")) {
-            armed = true
-            edit = Composition(transmit)
-            ime.restartInput(this)
-            ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
-        } else error()
+        if (!requestFocus()) {
+            error()
+            return
+        }
+        if (!transmit("key", "arm")) {
+            error()
+            return
+        }
+        armed = true
+        edit = Composition(transmit)
+        showImeNow()
+    }
+
+    private fun showImeNow() {
+        ime.restartInput(this)
+        ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+        // Android 11-15 (including Nothing OS immersive mode) reliably shows IME via WindowInsetsControllerCompat.
+        ViewCompat.getWindowInsetsController(this)?.show(WindowInsetsCompat.Type.ime())
+        postDelayed({
+            if (isAttachedToWindow && armed && isFocused && hasWindowFocus()) {
+                ime.showSoftInput(this, 0)
+                ViewCompat.getWindowInsetsController(this)?.show(WindowInsetsCompat.Type.ime())
+            }
+        }, 90L)
     }
 
     fun applyAutoArm(epoch: Long) {
         if (epoch <= 0L || epoch == lastAutoArmEpoch) return
         lastAutoArmEpoch = epoch
+        armAttempts = 0
         post {
-            if (isAttachedToWindow) armAndShow()
+            if (isAttachedToWindow) armAndShow(retryIfWindowSettling = true)
         }
     }
 
     fun disarm() {
+        armAttempts = 0
         stop()
     }
 
@@ -85,15 +123,22 @@ internal class LiveEditor(context: Context, private val transmit: (String, Strin
         armed = false
     }
 
-    override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() {
+        armAttempts = 0
+        stop()
+        super.onDetachedFromWindow()
+    }
+
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         if (!hasWindowFocus) stop()
         super.onWindowFocusChanged(hasWindowFocus)
     }
+
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previous: Rect?) {
         if (!gainFocus) stop()
         super.onFocusChanged(gainFocus, direction, previous)
     }
+
     override fun onCheckIsTextEditor() = true
 
     private fun checked(source: Composition?, action: (Composition) -> Boolean): Boolean {

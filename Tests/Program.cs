@@ -314,6 +314,7 @@ static async Task RunRemoteDesktopProtocolAndVideoRegression()
         ws.Options.Proxy = null;
         ws.Options.SetRequestHeader("Origin", origin);
         ws.Options.SetRequestHeader("X-UR-Input", "live1");
+        ws.Options.SetRequestHeader("X-UR-Proto", "2");
         ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
         await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
         Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
@@ -404,7 +405,7 @@ static async Task RunV093FixesRegression()
     byte[] synthJpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0xFF, 0xD9];
 
     // 3. InputBlockedException with Safe=true keeps session alive, releases drag, sends "blocked", and notifies owner.
-    //    InputBlockedException with Safe=false fails closed immediately with "owner-revoked".
+    //    InputBlockedException with Safe=false fails closed immediately with distinct unsafeReason.
     foreach (bool staySafe in new[] { true, false })
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -414,7 +415,7 @@ static async Task RunV093FixesRegression()
         string notice = "";
         var desktop = new BlockingTarget(() => { if (!staySafe) safeFlag = false; });
         var session = new Session(desktop, (_, _, _) => Task.FromResult(true), TimeProvider.System, stop.Token,
-            safe: () => safeFlag, onNotice: n => notice = n);
+            safe: () => safeFlag, onNotice: n => notice = n, unsafeReason: () => "secure-desktop");
         await using var app = Server.Build(binding, id.Certificate, session);
         await app.StartAsync(stop.Token);
         string origin = app.Urls.Single();
@@ -422,6 +423,7 @@ static async Task RunV093FixesRegression()
         ws.Options.Proxy = null;
         ws.Options.SetRequestHeader("Origin", origin);
         ws.Options.SetRequestHeader("X-UR-Input", "live1");
+        ws.Options.SetRequestHeader("X-UR-Proto", "2");
         ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
         await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
         Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
@@ -452,25 +454,26 @@ static async Task RunV093FixesRegression()
         else
         {
             await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
-            if (session.EndReason != "owner-revoked")
-                throw new Exception("Unsafe blocked input must fail closed with owner-revoked, got " + session.EndReason);
+            if (session.EndReason != "secure-desktop")
+                throw new Exception("Unsafe blocked input must fail closed with secure-desktop, got " + session.EndReason);
         }
         await app.StopAsync(stop.Token);
     }
 
-    // 4. Pause background stops video, blocks input, resumes cleanly without replay, and editableProbe fires only after abs+click.
+    // 4. Pause background stops video, blocks input, resumes cleanly without replay, and editableProbe fires with settle retry only for v0.9.4 peers.
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var id = HostIdentity.CreateEphemeral(IPAddress.Loopback);
         var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
         var desktop = new TestTarget();
+        int probeCalls = 0;
         bool probeResult = true;
         var pausedEvents = new List<bool>();
         var session = new Session(desktop, (_, _, _) => Task.FromResult(true), TimeProvider.System, stop.Token,
             allowDesktop: true, monitor: primary,
             videoCaptureOverride: (mw, mh, q) => new VideoFrame(64, 36, q, synthJpeg),
             onPaused: p => pausedEvents.Add(p),
-            editableProbe: () => probeResult,
+            editableProbe: () => { probeCalls++; return probeResult && probeCalls >= 2; },
             allowAutoKeyboard: true,
             pauseGraceSeconds: 2);
         await using var app = Server.Build(binding, id.Certificate, session);
@@ -480,6 +483,7 @@ static async Task RunV093FixesRegression()
         ws.Options.Proxy = null;
         ws.Options.SetRequestHeader("Origin", origin);
         ws.Options.SetRequestHeader("X-UR-Input", "live1");
+        ws.Options.SetRequestHeader("X-UR-Proto", "2");
         ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
         await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
         Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
@@ -511,11 +515,11 @@ static async Task RunV093FixesRegression()
         if (session.ActiveVideo != null) throw new Exception("Video must NOT auto-restart on resume");
         if (!pausedEvents.SequenceEqual(new[] { true, false })) throw new Exception("Unexpected pause callback sequence");
 
-        // Editable probe fires [1, "editable", 1] after abs+click, then [1, "editable", 0] when false.
+        // Editable probe retries once after 80ms -> fires [1, "editable", 1] on second check.
         await Send(1, 5, "abs", 4000, 4000);
         await Send(1, 6, "click");
         if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected click ack");
-        if (await Recv() != "[1,\"editable\",1]") throw new Exception("Expected editable=1 after abs+click");
+        if (await Recv() != "[1,\"editable\",1]") throw new Exception("Expected editable=1 after settle retry");
 
         probeResult = false;
         await Send(1, 7, "abs", 2000, 2000);
@@ -531,7 +535,39 @@ static async Task RunV093FixesRegression()
         await app.StopAsync(stop.Token);
     }
 
-    Console.WriteLine("PASS v0.9.3 editable policy, nonfatal blocked vs unsafe revoke, pause/resume, editable signal, and pause-expired.");
+    // 5. Open-ended (duration=0) session aborted by client must log client-aborted, NEVER session-expired.
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var id = HostIdentity.CreateEphemeral(IPAddress.Loopback);
+        var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
+        var desktop = new TestTarget();
+        var session = new Session(desktop, (_, _, _) => Task.FromResult(true), TimeProvider.System, stop.Token, duration: 0);
+        await using var app = Server.Build(binding, id.Certificate, session);
+        await app.StartAsync(stop.Token);
+        string origin = app.Urls.Single();
+        using var ws = new System.Net.WebSockets.ClientWebSocket();
+        ws.Options.Proxy = null;
+        ws.Options.SetRequestHeader("Origin", origin);
+        ws.Options.SetRequestHeader("X-UR-Input", "live1");
+        ws.Options.SetRequestHeader("X-UR-Proto", "2");
+        ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+        await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
+        Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
+            System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+        async Task<string> Recv() { var b = new byte[1024]; var r = await ws.ReceiveAsync(b.AsMemory(), stop.Token); return Encoding.UTF8.GetString(b, 0, r.Count); }
+        await Send(1, "pair", session.Ticket, "AbortCheck");
+        await Recv();
+        var appMsg = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+        await Send(1, "ready", appMsg[2].GetString()!);
+        await Recv();
+        ws.Abort();
+        await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+        if (session.EndReason == "session-expired")
+            throw new Exception("Open-ended session MUST NOT report session-expired on client abort!");
+        await app.StopAsync(stop.Token);
+    }
+
+    Console.WriteLine("PASS v0.9.4 editable settle retry, nonfatal blocked vs secure-desktop revoke, pause/resume, open-ended abort reason, and pause-expired.");
 }
 
 static async Task RunDragTimeoutAndEndReasonRegression()

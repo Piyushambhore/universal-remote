@@ -148,7 +148,7 @@ public sealed class HostWindow : Window
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.3", 11.5, "#93B4F5", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.4", 11.5, "#93B4F5", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);
@@ -374,7 +374,7 @@ public sealed class HostWindow : Window
             panel.Children.Add(keepRunningMinimized);
         }
         panel.Children.Add(start);
-        panel.Children.Add(Label("Included in 0.9.3: Live Desktop scrolling + scroll fallback, optional auto-keyboard signal on editable fields, bounded 30s background pause/resume, and nonfatal blocked-input handling for Settings/Control Panel.", 12, "#949EAF"));
+        panel.Children.Add(Label("Included in 0.9.4: reliable editable-field auto-keyboard with UIA settle retry, Android IME WindowInsets show + manual fallback, 60s interactive app-switch pause/resume with Live Desktop restore, version negotiation (X-UR-Proto: 2), and truthful disconnect reasons.", 12, "#949EAF"));
         panel.Children.Add(options);
         options.IsExpanded = address.SelectedItem as string == "127.0.0.1";
         SyncModeFields();
@@ -382,6 +382,7 @@ public sealed class HostWindow : Window
 
     void Cancel()
     {
+        safety?.MarkOwnerClosed();
         active?.Cancel();
         consent?.TrySetResult(false);
     }
@@ -660,14 +661,21 @@ public sealed class HostWindow : Window
                     if (closed || current == null) return;
                     SetBadge(isPaused ? "Paused" : "Live");
                     hint.Text = isPaused
-                        ? "Phone app paused in background · Capture and input stopped · Waiting up to 30s."
-                        : "Phone app resumed. Start screen viewing from your phone when ready.";
+                        ? "Phone app paused in background · Capture and input stopped · Waiting up to 60s."
+                        : "Phone app resumed.";
                     if (isPaused) streamStatus.Text = "Paused while phone app is in background.";
                 }),
                 onNotice: notice => Dispatcher.UIThread.Post(() =>
                 {
                     if (closed || current == null) return;
                     hint.Text = notice;
+                }),
+                unsafeReason: () => safety?.RevokeReason ?? "owner-revoked",
+                onPeerProto: proto => Dispatcher.UIThread.Post(() =>
+                {
+                    if (closed || current == null) return;
+                    if (proto != "v0.9.4")
+                        hint.Text = "Older phone app detected. Update Android APK to 0.9.4 for auto-keyboard and pause/resume.";
                 }));
             await using var app = Server.Build(binding, serverCert, session);
             using var stopping = app.Lifetime.ApplicationStopping.Register(lifetime.Cancel);
@@ -738,11 +746,13 @@ public sealed class HostWindow : Window
             string logPath = Path.Combine(dir, "last-session.log");
             string safeReason = reason switch
             {
-                "client-bye" or "session-expired" or "owner-revoked" or "drag-timeout" or
+                "client-bye" or "client-aborted" or "send-timeout" or "session-expired" or
+                "owner-revoked" or "window-closed" or "secure-desktop" or "session-locked" or
+                "power-change" or "network-changed" or "safety-unknown" or "drag-timeout" or
                 "idle-timeout" or "pause-expired" or "rate-limit" or "invalid-frame" or "input-error" or "socket-closed" => reason,
                 _ => "closed"
             };
-            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.3 reason={safeReason} duration={configuredSeconds}s";
+            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.4 reason={safeReason} duration={configuredSeconds}s";
             var lines = File.Exists(logPath) ? File.ReadAllLines(logPath).TakeLast(19).ToList() : [];
             lines.Add(entry);
             File.WriteAllLines(logPath, lines);
@@ -753,11 +763,19 @@ public sealed class HostWindow : Window
     static string DescribeEndReason(string reason, bool direct) => reason switch
     {
         "client-bye" => "Phone disconnected. Select Pair for a fresh QR code.",
+        "client-aborted" => "Phone connection dropped (app killed or network reset). Select Pair for a fresh QR code.",
+        "send-timeout" => "Phone stopped receiving data (network stall). Check Wi-Fi and pair again.",
         "session-expired" => "Session duration ended. Select Pair for a fresh QR code.",
+        "window-closed" => "Access stopped by owner (window closed or Cancel pressed). Select Pair to start again.",
+        "secure-desktop" => "Access stopped (UAC prompt or secure desktop active). Pair again after closing it.",
+        "session-locked" => "Access stopped (Windows session locked or switched). Unlock and pair again.",
+        "power-change" => "Access stopped (computer entered sleep or power change). Pair again.",
+        "network-changed" => "Access stopped (selected Wi-Fi address changed or dropped). Refresh networks and pair again.",
+        "safety-unknown" => "Access stopped (desktop safety state could not be verified). Select Pair to start again.",
         "owner-revoked" => "Access stopped (desktop lock, network change, or window closed). Select Pair to start again.",
         "drag-timeout" => "Drag paused without signal for 3 seconds; button released and session closed.",
         "idle-timeout" => "No signal from phone for 20 seconds. Check Wi-Fi and pair again.",
-        "pause-expired" => "Phone stayed in background past the 30-second pause limit. Session ended safely.",
+        "pause-expired" => "Phone stayed in background past the 60-second pause limit. Session ended safely.",
         "rate-limit" => "Input limit reached. Select Pair to start again.",
         "invalid-frame" => "Unexpected protocol frame rejected. Update both apps and pair again.",
         "input-error" => "Windows blocked desktop input (for example, an elevated window or lock screen). Pair again.",

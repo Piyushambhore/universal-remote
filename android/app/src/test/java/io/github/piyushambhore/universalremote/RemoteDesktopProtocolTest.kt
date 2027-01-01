@@ -148,17 +148,17 @@ class RemoteDesktopProtocolTest {
 
     @Test
     fun appLifecycleGraceEnforcesInteractiveAndTimeBounds() {
-        val grace = AppLifecycleGrace(graceMs = 30_000L)
+        val grace = AppLifecycleGrace()
         // Non-interactive (screen off / locked) must fail closed immediately.
         assertTrue(!grace.pause(nowMs = 1_000L, interactive = false, sessionRemainingSeconds = 900))
         assertTrue(!grace.isPaused)
 
-        // Interactive pause allows resume before 30s and expires at 30s.
+        // Interactive pause allows resume before 60s and expires at 60s.
         assertTrue(grace.pause(nowMs = 10_000L, interactive = true, sessionRemainingSeconds = 900))
-        assertTrue(grace.canResume(nowMs = 25_000L))
-        assertEquals(15_000L, grace.remainingMs(nowMs = 25_000L))
-        assertTrue(!grace.canResume(nowMs = 40_000L))
-        assertTrue(grace.isExpired(nowMs = 40_000L))
+        assertTrue(grace.canResume(nowMs = 45_000L))
+        assertEquals(25_000L, grace.remainingMs(nowMs = 45_000L))
+        assertTrue(!grace.canResume(nowMs = 70_000L))
+        assertTrue(grace.isExpired(nowMs = 70_000L))
 
         // Clock rewind fails closed.
         assertTrue(!grace.canResume(nowMs = 5_000L))

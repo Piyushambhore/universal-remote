@@ -14,10 +14,17 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
     bool allowDesktop = false, MonitorInfo? monitor = null, Action<VideoStats>? onVideoStats = null,
     Func<int, int, int, VideoFrame>? videoCaptureOverride = null,
     Action<bool>? onPaused = null, Action<string>? onNotice = null,
-    Func<bool>? editableProbe = null, bool allowAutoKeyboard = true, int pauseGraceSeconds = 30)
+    Func<bool>? editableProbe = null, bool allowAutoKeyboard = true, int pauseGraceSeconds = 60,
+    Func<string>? unsafeReason = null, Action<string>? onPeerProto = null)
 {
-    public const int DefaultPauseGraceSeconds = 30;
+    public const int DefaultPauseGraceSeconds = 60;
     readonly int pauseGrace = Math.Clamp(pauseGraceSeconds, 1, DefaultPauseGraceSeconds);
+    public bool PeerSupportsV094 { get; private set; }
+    string RevokeReason()
+    {
+        var r = unsafeReason?.Invoke();
+        return string.IsNullOrEmpty(r) ? "owner-revoked" : r;
+    }
     public int Seconds { get; private set; } = 900;
     public string EndReason { get; private set; } = "";
     public bool AllowDesktop { get; } = allowDesktop;
@@ -51,8 +58,10 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
     public bool Available => Safe && !Claimed && Within(created, issued, 120);
     public bool TryOpen() => Available && attempts.Take();
 
-    public async Task Run(WebSocket socket, CancellationToken aborted, bool live = false, bool time = false)
+    public async Task Run(WebSocket socket, CancellationToken aborted, bool live = false, bool time = false, bool v094 = false)
     {
+        PeerSupportsV094 = v094;
+        onPeerProto?.Invoke(v094 ? "v0.9.4" : "legacy");
         bool mine = false;
         LiveInput? stream = null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ownerStop, aborted);
@@ -123,7 +132,7 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                     SetReason(paused ? "pause-expired" : dragging ? "drag-timeout" : "idle-timeout");
                     return;
                 }
-                if (ownerStop.IsCancellationRequested || !Safe) { SetReason("owner-revoked"); return; }
+                if (ownerStop.IsCancellationRequested || !Safe) { SetReason(RevokeReason()); return; }
                 if (Seconds != 0 && !Within(since, startedUtc, Seconds)) { SetReason("session-expired"); return; }
                 if (paused && !Within(pauseStamp, pauseUtc, pauseGrace)) { SetReason("pause-expired"); return; }
                 if (!Within(last, lastUtc, timeout)) { SetReason(paused ? "pause-expired" : dragging ? "drag-timeout" : "idle-timeout"); return; }
@@ -154,7 +163,7 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                     }
                     else
                     {
-                        if (!Safe) { SetReason("owner-revoked"); return; }
+                        if (!Safe) { SetReason(RevokeReason()); return; }
                         if (paused && !Within(pauseStamp, pauseUtc, pauseGrace)) { SetReason("pause-expired"); return; }
                         if (paused)
                         {
@@ -222,20 +231,29 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                 }
                 catch (InputBlockedException)
                 {
-                    if (ownerStop.IsCancellationRequested || !Safe) { SetReason("owner-revoked"); return; }
+                    if (ownerStop.IsCancellationRequested || !Safe) { SetReason(RevokeReason()); return; }
                     stream?.ReleaseDrag();
                     stream?.Disarm();
                     lastWasAbs = false;
                     onNotice?.Invoke("Input blocked by this Windows window (Settings or elevated app). Session stays active.");
-                    if (live) await Send(socket, new object[] { 1, "blocked", seq }, stop.Token);
+                    if (live && PeerSupportsV094) await Send(socket, new object[] { 1, "blocked", seq }, stop.Token);
+                    else if (live) await Send(socket, new object[] { 1, "focus", seq }, stop.Token);
                     continue;
                 }
-                if (applied && probeAfterClick)
+                if (applied && probeAfterClick && PeerSupportsV094)
                 {
-                    try { await Task.Delay(80, stop.Token); } catch (OperationCanceledException) { throw; }
+                    // Retry UIA focus probe across Chromium / Windows 11 Search settling window (80ms -> 200ms).
+                    bool editable = false;
+                    int[] delays = [80, 140];
+                    foreach (int ms in delays)
+                    {
+                        await Task.Delay(ms, stop.Token);
+                        if (paused || !Safe || stop.IsCancellationRequested) break;
+                        editable = (editableProbe ?? EditableFocus.IsFocusedEditable)();
+                        if (editable) break;
+                    }
                     if (!paused && Safe && !stop.IsCancellationRequested)
                     {
-                        bool editable = (editableProbe ?? EditableFocus.IsFocusedEditable)();
                         await Send(socket, new object[] { 1, "editable", editable ? 1 : 0 }, stop.Token);
                     }
                 }
@@ -243,8 +261,10 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
         }
         catch (OperationCanceledException)
         {
-            SetReason(ownerStop.IsCancellationRequested || !Safe ? "owner-revoked" :
-                (Seconds != 0 && EndReason.Length == 0 ? "socket-closed" : "session-expired"));
+            if (ownerStop.IsCancellationRequested || !Safe) SetReason(RevokeReason());
+            else if (aborted.IsCancellationRequested) SetReason("client-aborted");
+            else if (Seconds != 0) SetReason("session-expired");
+            else SetReason("send-timeout");
         }
         catch (InvalidDataException) { SetReason("invalid-frame"); }
         catch (InvalidOperationException) { SetReason("input-error"); }
@@ -367,8 +387,9 @@ public static class Server
                 { res.StatusCode = 403; return; }
                 bool time = ctx.WebSockets.WebSocketRequestedProtocols.Contains("ur.time1");
                 bool live = req.Headers["X-UR-Input"].ToString() == "live1";
+                bool v094 = req.Headers["X-UR-Proto"].ToString() == "2";
                 using var socket = await ctx.WebSockets.AcceptWebSocketAsync(time ? "ur.time1" : null);
-                await session.Run(socket, ctx.RequestAborted, live, time);
+                await session.Run(socket, ctx.RequestAborted, live, time, v094);
                 return;
             }
             var file = req.Path.Value == "/" ? "index.html" : req.Path.Value![1..];
