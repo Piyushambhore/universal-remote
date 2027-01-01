@@ -49,7 +49,7 @@ private func checkFocus(_ capture: Bool) -> Int32 {
 
 private func sendKey(_ key: String) -> Int32 {
     let codes: [String: CGKeyCode] = [
-        "backspace": 51, "tab": 48, "shiftTab": 48, "enter": 36, "previous": 116, "next": 121,
+        "backspace": 51, "tab": 48, "shiftTab": 48, "enter": 36, "esc": 53, "previous": 116, "next": 121,
         "left": 123, "shiftLeft": 123, "right": 124, "shiftRight": 124, "up": 126, "shiftUp": 126,
         "down": 125, "shiftDown": 125, "copy": 8, "paste": 9, "undo": 6
     ]
@@ -83,6 +83,14 @@ public func remoteEvent(_ kind: Int32, _ x: Int32, _ y: Int32,
         switch kind {
         case -3, -4: return checkFocus(kind == -3)
         case 6: return sendKey(text)
+        case 8:
+            guard let point = CGEvent(source: nil)?.location,
+                  let press = CGEvent(mouseEventSource: nil, mouseType: .rightMouseDown, mouseCursorPosition: point, mouseButton: .right),
+                  let release = CGEvent(mouseEventSource: nil, mouseType: .rightMouseUp, mouseCursorPosition: point, mouseButton: .right) else { return 0 }
+            for event in [press, release] {
+                event.setIntegerValueField(.mouseEventClickState, value: 1)
+                if !send(event) { return 0 }
+            }
         case 1, 3, 7:
             guard var point = CGEvent(source: nil)?.location else { return 0 }
             if kind == 7 {

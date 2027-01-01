@@ -114,7 +114,7 @@ public sealed class NativeDesktop : IDesktop
         {
             int kind = cmd.Op switch
             {
-                "move" => 1, "scroll" => 2, "click" => 3, "text" => 4, "media" => 5, "key" => 6, "drag" => 7,
+                "move" => 1, "scroll" => 2, "click" => 3, "text" => 4, "media" => 5, "key" => 6, "drag" => 7, "rclick" => 8,
                 _ => throw new InvalidOperationException()
             };
             if (MacEvent(kind, cmd.X, cmd.Y, cmd.Value) != 1) throw new InvalidOperationException();
