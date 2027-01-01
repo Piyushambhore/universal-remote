@@ -342,7 +342,7 @@ public sealed class DesktopCapture : IDisposable
     [DllImport("gdiplus.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] static extern int GdipGetImageEncoders(uint numEncoders, uint size, nint encoders);
 }
 
-public sealed record VideoStats(bool Streaming, int Width, int Height, double Fps, int LastBytes, int Quality);
+public sealed record VideoStats(bool Streaming, int Width, int Height, double Fps, int LastBytes, int Quality, string Reason = "");
 
 public sealed class VideoSession(
     MonitorInfo monitor,
@@ -359,6 +359,7 @@ public sealed class VideoSession(
     readonly CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(ownerStop);
     int claimed;
     int disposed;
+    public string EndReason { get; private set; } = "";
     bool Safe => !stop.IsCancellationRequested && (safe?.Invoke() ?? true);
     public bool Available => Safe && Volatile.Read(ref claimed) == 0 && clock.GetElapsedTime(created).TotalSeconds < 30;
     public bool TryOpen() => Available;
@@ -398,8 +399,8 @@ public sealed class VideoSession(
                 }
                 catch (InvalidOperationException)
                 {
-                    // Step down once if frame exceeded max bound.
-                    if (maxW > 640) { maxW = 960; maxH = 540; quality = Math.Max(40, quality - 12); continue; }
+                    // Never hold or resend a stale frame when lid-closed or display-off disables capture.
+                    EndReason = "capture-unavailable";
                     return;
                 }
                 if (frame.Jpeg.Length == 0 || frame.Jpeg.Length > DesktopCapture.MaxFrameBytes) return;
@@ -457,13 +458,14 @@ public sealed class VideoSession(
         finally
         {
             capture?.Dispose();
-            onStats?.Invoke(new VideoStats(false, 0, 0, 0, 0, 0));
+            string reason = EndReason.Length > 0 ? EndReason : "video-stopped";
+            onStats?.Invoke(new VideoStats(false, 0, 0, 0, 0, 0, EndReason));
             if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
             {
                 try
                 {
                     using var closeT = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
-                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "video-stopped", closeT.Token);
+                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, closeT.Token);
                 }
                 catch { }
             }

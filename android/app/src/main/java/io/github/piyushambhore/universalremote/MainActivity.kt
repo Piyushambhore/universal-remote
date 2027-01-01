@@ -1554,7 +1554,7 @@ private fun SettingsSheet(
             )
         }
         Text(
-            "Version 0.9.4 · Private Wi-Fi or owner-managed VPN · Pinned TLS. Each session requires fresh QR scan and 6-digit approval on the unlocked PC.",
+            "Version 0.9.5 · Private Wi-Fi or owner-managed VPN · Pinned TLS. Each session requires fresh QR scan and 6-digit approval on the unlocked PC.",
             color = TextTertiary,
             fontSize = 12.sp,
             lineHeight = 17.sp

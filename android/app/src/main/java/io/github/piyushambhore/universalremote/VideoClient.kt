@@ -149,15 +149,20 @@ class VideoClient(
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             synchronized(lock) {
-                if (activeSocket === webSocket) stopInternal("Screen viewing stopped.")
+                if (activeSocket === webSocket) stopInternal(describeVideoClose(reason))
             }
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             synchronized(lock) {
-                if (activeSocket === webSocket) stopInternal("Screen viewing stopped.")
+                if (activeSocket === webSocket) stopInternal(describeVideoClose(reason))
             }
         }
+
+        private fun describeVideoClose(reason: String): String =
+            if (reason == "capture-unavailable")
+                "Screen capture unavailable (lid may be closed or display powered off). Controller remains active."
+            else "Screen viewing stopped."
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             synchronized(lock) {

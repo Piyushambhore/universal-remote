@@ -102,6 +102,19 @@ public sealed class HostWindow : Window
         IsChecked = false, FontSize = 12.5,
         Foreground = Ink("#D5DCE8")
     };
+    readonly CheckBox keepPcAwake = new()
+    {
+        Content = "Keep PC awake during approved session (plugged in)",
+        IsChecked = false, FontSize = 12.5,
+        Foreground = Ink("#D5DCE8")
+    };
+    readonly TextBlock keepAwakeStatus = Label("Keep-awake: Off", 12, "#949EAF");
+    readonly Button stopKeepAwake = ButtonFor("Stop keep-awake");
+    readonly Expander powerGuide = new() { Header = "Closed-lid & screen-off guide (read-only)", HorizontalAlignment = HorizontalAlignment.Stretch };
+    readonly TextBlock powerSummary = Label("Reading power settings…", 11.5, "#A8B1C2");
+    readonly SystemAwakeGuard awakeGuard = new(new NativePowerRequestApi());
+    bool acLostDuringSession;
+    bool sessionPaused;
     TrayIcon? activeTray;
     bool activeTrayVisible;
     bool sessionApproved;
@@ -148,7 +161,7 @@ public sealed class HostWindow : Window
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.4", 11.5, "#93B4F5", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.5", 11.5, "#93B4F5", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);
@@ -194,6 +207,13 @@ public sealed class HostWindow : Window
         diagnostics.Children.Add(refresh);
         diagnostics.Children.Add(directFields);
 
+        var guideBody = new StackPanel { Spacing = 6 };
+        guideBody.Children.Add(powerSummary);
+        guideBody.Children.Add(Label("One-time manual Windows setting (only if you want closed-lid awake use on AC):", 11.5, "#D5DCE8", FontWeight.SemiBold));
+        guideBody.Children.Add(Label("1. Open Control Panel → Power Options → Choose what closing the lid does.\n2. Set 'When I close the lid' → Plugged in = Do nothing. Keep 'On battery' = Sleep.\n3. Keep laptop vents clear; never put a closed running laptop in a bag.\n4. To undo: set Plugged in back to Sleep.", 11.5, "#949EAF"));
+        guideBody.Children.Add(Label("Universal Remote never changes global power, lid, battery, or lock settings. Display may turn off. Control stops on actual sleep, lock, AC removal, pause, revoke, or expiry. Wi-Fi wake is not supported.", 11.5, "#949EAF"));
+        powerGuide.Content = guideBody;
+
         start.Click += async (_, _) => await StartSession();
         browse.Click += async (_, _) =>
         {
@@ -227,10 +247,29 @@ public sealed class HostWindow : Window
         address.SelectionChanged += (_, _) => UpdateIdentityPreview();
         allowDesktop.IsCheckedChanged += (_, _) => monitorSelect.IsEnabled = allowDesktop.IsChecked == true && availableMonitors.Count > 0;
         stopViewing.Click += (_, _) => { current?.StopVideo(); streamStatus.Text = "Screen streaming stopped by owner."; };
+        stopKeepAwake.Click += (_, _) =>
+        {
+            keepPcAwake.IsChecked = false;
+            awakeGuard.Release("Stopped by owner");
+            keepAwakeStatus.Text = "Keep-awake: Stopped by owner";
+            stopKeepAwake.IsVisible = false;
+        };
         stop.Click += (_, _) => Cancel();
         allow.Click += (_, _) => Decide();
         timer.Tick += (_, _) => UpdateTime();
-        Closing += (_, _) => { closed = true; Cancel(); HideTrayIndicator(); };
+        AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+        if (OperatingSystem.IsWindows() && !fixture)
+            Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        Closing += (_, _) =>
+        {
+            closed = true;
+            Cancel();
+            awakeGuard.Dispose();
+            AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+            if (OperatingSystem.IsWindows() && !fixture)
+                Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            HideTrayIndicator();
+        };
         PropertyChanged += (_, e) =>
         {
             if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized)
@@ -367,21 +406,78 @@ public sealed class HostWindow : Window
         panel.Children.Add(duration);
         AutomationProperties.SetName(allowDesktop, "Allow Remote Desktop");
         AutomationProperties.SetName(monitorSelect, "Monitor to stream");
+        if (fixture)
+        {
+            powerSummary.Text = "Sample AC power: Lid AC = Sleep · Idle sleep AC = 180s · Display AC = 180s";
+        }
+        else
+        {
+            RefreshPowerSummary();
+        }
         if (OperatingSystem.IsWindows() || fixture)
         {
             panel.Children.Add(allowDesktop);
             panel.Children.Add(monitorSelect);
             panel.Children.Add(keepRunningMinimized);
+            panel.Children.Add(keepPcAwake);
+            panel.Children.Add(powerGuide);
         }
         panel.Children.Add(start);
-        panel.Children.Add(Label("Included in 0.9.4: reliable editable-field auto-keyboard with UIA settle retry, Android IME WindowInsets show + manual fallback, 60s interactive app-switch pause/resume with Live Desktop restore, version negotiation (X-UR-Proto: 2), and truthful disconnect reasons.", 12, "#949EAF"));
+        panel.Children.Add(Label("Included in 0.9.5: OFF-by-default AC-only keep-awake (SYSTEM_REQUIRED only, no display hold), read-only lid/idle power check & guide, clean capture-unavailable handling on closed lid, plus all 0.9.4 fixes.", 12, "#949EAF"));
         panel.Children.Add(options);
         options.IsExpanded = address.SelectedItem as string == "127.0.0.1";
         SyncModeFields();
     }
 
+    void OnProcessExit(object? sender, EventArgs e) => awakeGuard.Release("Process exiting");
+
+    void OnPowerModeChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        if (e.Mode != Microsoft.Win32.PowerModes.StatusChange)
+        {
+            awakeGuard.Release("Released (power change)");
+            return;
+        }
+        if (!NativePowerRequestApi.IsOnAcPower() && awakeGuard.IsActive)
+        {
+            acLostDuringSession = true;
+            awakeGuard.Release("Released (AC power removed)");
+            Dispatcher.UIThread.Post(() =>
+            {
+                keepAwakeStatus.Text = "Keep-awake released: PC switched to battery.";
+                stopKeepAwake.IsVisible = false;
+            });
+        }
+    }
+
+    void RefreshPowerSummary()
+    {
+        Task.Run(() =>
+        {
+            var snap = PowerSettingsReader.ReadCurrent();
+            string text = $"Current ({(snap.OnAcPower ? "AC plugged in" : "Battery / DC")}): " +
+                          $"Lid AC={snap.LidAcAction}, DC={snap.LidDcAction} · " +
+                          $"Idle sleep AC={PowerSettingsReader.FormatSeconds(snap.SleepAcSeconds)}, DC={PowerSettingsReader.FormatSeconds(snap.SleepDcSeconds)} · " +
+                          $"Display AC={PowerSettingsReader.FormatSeconds(snap.DisplayAcSeconds)}";
+            Dispatcher.UIThread.Post(() => { if (!closed) powerSummary.Text = text; });
+        });
+    }
+
+    void SyncKeepAwake()
+    {
+        bool onAc = !fixture && NativePowerRequestApi.IsOnAcPower();
+        bool safeNow = safety?.Safe() == true;
+        bool within = openEnded || DateTimeOffset.UtcNow < deadline;
+        bool optIn = keepPcAwake.IsChecked == true && !acLostDuringSession;
+        bool held = awakeGuard.Update(optIn, sessionApproved, sessionPaused, onAc, safeNow, within);
+        keepAwakeStatus.Text = $"Keep-awake: {awakeGuard.Status}";
+        stopKeepAwake.IsVisible = held;
+    }
+
     void Cancel()
     {
+        awakeGuard.Release("Released");
         safety?.MarkOwnerClosed();
         active?.Cancel();
         consent?.TrySetResult(false);
@@ -389,10 +485,11 @@ public sealed class HostWindow : Window
 
     void UpdateTime()
     {
-        if (safety?.Refresh() == false) { Cancel(); return; }
+        if (safety?.Refresh() == false) { awakeGuard.Release("Released"); Cancel(); return; }
+        if (sessionApproved) SyncKeepAwake();
         if (openEnded) { status.Text = "Connected · Until disconnect"; return; }
         var left = deadline - DateTimeOffset.UtcNow;
-        if (left <= TimeSpan.Zero) { Cancel(); return; }
+        if (left <= TimeSpan.Zero) { awakeGuard.Release("Released (session expired)"); Cancel(); return; }
         status.Text = $"{mode}  ·  {(int)left.TotalMinutes}:{left.Seconds:D2} left";
     }
 
@@ -567,11 +664,19 @@ public sealed class HostWindow : Window
     void Connected(string label)
     {
         sessionApproved = true;
+        sessionPaused = false;
+        acLostDuringSession = false;
         if (keepRunningMinimized.IsChecked == true) EnsureTrayIndicator();
         Phase("Connected", "Live", current?.Seconds ?? 900);
         panel.Children.Add(Label("Approved for this session", 13, "#34D399", FontWeight.SemiBold));
         panel.Children.Add(Label(label, 24, "#F3F5F8", FontWeight.Bold));
         panel.Children.Add(Label("Pointer, scroll, text, media and Calculator controls are active.", 13.5, "#A8B1C2"));
+        SyncKeepAwake();
+        if (keepPcAwake.IsChecked == true)
+        {
+            panel.Children.Add(keepAwakeStatus);
+            panel.Children.Add(stopKeepAwake);
+        }
         if (current?.AllowDesktop == true && current.SelectedMonitor is { } mon)
         {
             streamStatus.Text = $"Remote Desktop ready for {mon.Label}. Waiting for phone to start viewing.";
@@ -654,14 +759,18 @@ public sealed class HostWindow : Window
                     if (closed || current == null) return;
                     streamStatus.Text = stats.Streaming
                         ? $"Streaming {selectedMon?.Label}: {stats.Width}×{stats.Height} · {stats.Fps:F1} fps · {stats.LastBytes / 1024} KB (q={stats.Quality})"
-                        : "Screen streaming stopped.";
+                        : stats.Reason == "capture-unavailable"
+                            ? "Screen capture unavailable (lid may be closed or display powered off). Controller remains active."
+                            : "Screen streaming stopped.";
                 }),
                 onPaused: isPaused => Dispatcher.UIThread.Post(() =>
                 {
                     if (closed || current == null) return;
+                    sessionPaused = isPaused;
+                    SyncKeepAwake();
                     SetBadge(isPaused ? "Paused" : "Live");
                     hint.Text = isPaused
-                        ? "Phone app paused in background · Capture and input stopped · Waiting up to 60s."
+                        ? "Phone app paused in background · Capture, input, and keep-awake stopped · Waiting up to 60s."
                         : "Phone app resumed.";
                     if (isPaused) streamStatus.Text = "Paused while phone app is in background.";
                 }),
@@ -723,8 +832,12 @@ public sealed class HostWindow : Window
         }
         finally
         {
+            awakeGuard.Release("Released");
             lifetime.Cancel();
             sessionApproved = false;
+            sessionPaused = false;
+            acLostDuringSession = false;
+            stopKeepAwake.IsVisible = false;
             HideTrayIndicator();
             safety?.Dispose();
             safety = null;
@@ -752,7 +865,7 @@ public sealed class HostWindow : Window
                 "idle-timeout" or "pause-expired" or "rate-limit" or "invalid-frame" or "input-error" or "socket-closed" => reason,
                 _ => "closed"
             };
-            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.4 reason={safeReason} duration={configuredSeconds}s";
+            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.5 reason={safeReason} duration={configuredSeconds}s";
             var lines = File.Exists(logPath) ? File.ReadAllLines(logPath).TakeLast(19).ToList() : [];
             lines.Add(entry);
             File.WriteAllLines(logPath, lines);
@@ -821,6 +934,7 @@ public sealed class HostWindow : Window
         keepRunningMinimized.IsChecked = true;
         if (keepRunningMinimized.IsChecked != true) throw new InvalidOperationException();
         keepRunningMinimized.IsChecked = false;
+        if (keepPcAwake.IsChecked == true) throw new InvalidOperationException();
         sessionApproved = false;
         Setup("Synthetic fixture complete");
         modeSelect.SelectedIndex = 1;

@@ -209,6 +209,7 @@ await Smoke.RunV2Pinned();
 await RunDragTimeoutAndEndReasonRegression();
 await RunRemoteDesktopProtocolAndVideoRegression();
 await RunV093FixesRegression();
+await RunV095KeepAwakeAndCaptureRegression();
 return await Smoke.Run();
 
 static async Task RunRemoteDesktopProtocolAndVideoRegression()
@@ -570,6 +571,133 @@ static async Task RunV093FixesRegression()
     Console.WriteLine("PASS v0.9.4 editable settle retry, nonfatal blocked vs secure-desktop revoke, pause/resume, open-ended abort reason, and pause-expired.");
 }
 
+static async Task RunV095KeepAwakeAndCaptureRegression()
+{
+    // 1. KeepAwakePolicy matrix: all 6 conditions must be true.
+    if (!KeepAwakePolicy.ShouldHold(true, true, false, true, true, true))
+        throw new Exception("ShouldHold failed when all conditions true");
+    if (KeepAwakePolicy.ShouldHold(false, true, false, true, true, true)) throw new Exception("optIn=false must not hold");
+    if (KeepAwakePolicy.ShouldHold(true, false, false, true, true, true)) throw new Exception("approved=false must not hold");
+    if (KeepAwakePolicy.ShouldHold(true, true, true, true, true, true)) throw new Exception("paused=true must not hold");
+    if (KeepAwakePolicy.ShouldHold(true, true, false, false, true, true)) throw new Exception("onAcPower=false must not hold");
+    if (KeepAwakePolicy.ShouldHold(true, true, false, true, false, true)) throw new Exception("safe=false must not hold");
+    if (KeepAwakePolicy.ShouldHold(true, true, false, true, true, false)) throw new Exception("withinTimeout=false must not hold");
+
+    // 2. SystemAwakeGuard synthetic lifecycle (never touches real OS power state).
+    var api = new MockPowerApi();
+    using (var guard = new SystemAwakeGuard(api, "synthetic"))
+    {
+        if (guard.Update(false, true, false, true, true, true) || api.SetCount != 0)
+            throw new Exception("Must stay off when not opted in");
+        if (!guard.Update(true, true, false, true, true, true) || !guard.IsActive || api.SetCount != 1)
+            throw new Exception("Must acquire once when all conditions hold");
+        if (!guard.Update(true, true, false, true, true, true) || api.SetCount != 1)
+            throw new Exception("Update must be idempotent");
+        // Pause releases immediately.
+        if (guard.Update(true, true, true, true, true, true) || guard.IsActive || api.ClearCount != 1)
+            throw new Exception("Pause must release keep-awake");
+        // Resume re-acquires cleanly.
+        if (!guard.Update(true, true, false, true, true, true) || api.SetCount != 2)
+            throw new Exception("Resume must re-acquire when safe and on AC");
+        // AC removal releases immediately.
+        if (guard.Update(true, true, false, false, true, true) || guard.IsActive || api.ClearCount != 2)
+            throw new Exception("AC loss must release keep-awake");
+        // Lock/revoke releases immediately.
+        guard.Update(true, true, false, true, true, true);
+        if (guard.Update(true, true, false, true, false, true) || guard.IsActive || api.ClearCount != 3)
+            throw new Exception("Unsafe/lock must release keep-awake");
+        // Expiry releases immediately.
+        guard.Update(true, true, false, true, true, true);
+        if (guard.Update(true, true, false, true, true, false) || guard.IsActive || api.ClearCount != 4)
+            throw new Exception("Expiry must release keep-awake");
+        // Re-acquire and verify Dispose releases and closes handle.
+        guard.Update(true, true, false, true, true, true);
+    }
+    if (api.ClearCount != 5 || api.CloseCount != api.CreateCount)
+        throw new Exception("Dispose must clear and close every handle");
+
+    // 3. Unsupported / denied power request API fails closed without throwing.
+    var deniedApi = new MockPowerApi { FailCreate = true };
+    using (var deniedGuard = new SystemAwakeGuard(deniedApi))
+    {
+        if (deniedGuard.Update(true, true, false, true, true, true) || deniedGuard.IsActive)
+            throw new Exception("Failed create must fail closed");
+    }
+
+    var denySetApi = new MockPowerApi { FailSet = true };
+    using (var denySetGuard = new SystemAwakeGuard(denySetApi))
+    {
+        if (denySetGuard.Update(true, true, false, true, true, true) || denySetGuard.IsActive || denySetApi.CloseCount != 1)
+            throw new Exception("Failed set must close handle and fail closed");
+    }
+
+    // 4. Read-only powercfg parser synthetic verification.
+    string sampleLid = "Current AC Power Setting Index: 0x00000001\nCurrent DC Power Setting Index: 0x00000000\n";
+    if (PowerSettingsReader.FormatLidAction(PowerSettingsReader.ParseIndex(sampleLid, true)) != "Sleep")
+        throw new Exception("AC lid Sleep parse failed");
+    if (PowerSettingsReader.FormatLidAction(PowerSettingsReader.ParseIndex(sampleLid, false)) != "Do nothing")
+        throw new Exception("DC lid Do nothing parse failed");
+    string sampleSleep = "Current AC Power Setting Index: 0x000000b4\nCurrent DC Power Setting Index: 0x000000b4\n";
+    if (PowerSettingsReader.FormatSeconds(PowerSettingsReader.ParseIndex(sampleSleep, true)) != "180s")
+        throw new Exception("180s parse failed");
+
+    // 5. VideoSession capture-unavailable closes cleanly with no stale frame.
+    var primary = new MonitorInfo(0, "DISPLAY1", 0, 0, 1920, 1080, true);
+    VideoStats? lastStats = null;
+    using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+    using (var id = HostIdentity.CreateEphemeral(IPAddress.Loopback))
+    {
+        var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
+        var desktop = new TestTarget();
+        var session = new Session(desktop, (_, _, _) => Task.FromResult(true), TimeProvider.System, stop.Token,
+            allowDesktop: true, monitor: primary,
+            onVideoStats: s => lastStats = s,
+            videoCaptureOverride: (_, _, _) => throw new InvalidOperationException("Synthetic lid-closed capture failure"));
+        await using var app = Server.Build(binding, id.Certificate, session);
+        await app.StartAsync(stop.Token);
+        string origin = app.Urls.Single();
+        using var ws = new System.Net.WebSockets.ClientWebSocket();
+        ws.Options.Proxy = null;
+        ws.Options.SetRequestHeader("Origin", origin);
+        ws.Options.SetRequestHeader("X-UR-Input", "live1");
+        ws.Options.SetRequestHeader("X-UR-Proto", "2");
+        ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+        await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
+        Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
+            System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+        async Task<string> Recv() { var b = new byte[1024]; var r = await ws.ReceiveAsync(b.AsMemory(), stop.Token); return Encoding.UTF8.GetString(b, 0, r.Count); }
+        await Send(1, "pair", session.Ticket, "CaptureFail");
+        await Recv();
+        var appMsg = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+        await Send(1, "ready", appMsg[2].GetString()!);
+        await Recv();
+        await Send(1, 1, "desktop", "start");
+        var grant = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+        string vToken = grant[2].GetString()!;
+
+        using (var vws = new System.Net.WebSockets.ClientWebSocket())
+        {
+            vws.Options.Proxy = null;
+            vws.Options.SetRequestHeader("Origin", origin);
+            vws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+            await vws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1/video"), stop.Token);
+            var helloBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new object[] { 1, "video", vToken });
+            await vws.SendAsync(helloBytes, System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+            var fbuf = new byte[1024];
+            var fr = await vws.ReceiveAsync(fbuf.AsMemory(), stop.Token);
+            if (fr.MessageType != System.Net.WebSockets.WebSocketMessageType.Close || vws.CloseStatusDescription != "capture-unavailable")
+                throw new Exception($"Expected capture-unavailable close, got {fr.MessageType} / {vws.CloseStatusDescription}");
+        }
+        if (lastStats == null || lastStats.Streaming || lastStats.Reason != "capture-unavailable")
+            throw new Exception("Expected capture-unavailable stats notification");
+        await Send(1, 2, "bye");
+        await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+        await app.StopAsync(stop.Token);
+    }
+
+    Console.WriteLine("PASS v0.9.5 KeepAwakePolicy, SystemAwakeGuard lifecycle, unsupported API fail-closed, powercfg parser, and capture-unavailable.");
+}
+
 static async Task RunDragTimeoutAndEndReasonRegression()
 {
     using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
@@ -653,4 +781,14 @@ sealed class BlockingTarget(Action onBlock) : IDesktop
         }
         History.Add(command);
     }
+}
+
+sealed class MockPowerApi : IPowerRequestApi
+{
+    public bool FailCreate, FailSet;
+    public int CreateCount, SetCount, ClearCount, CloseCount;
+    public nint Create(string reason) { CreateCount++; return FailCreate ? 0 : (nint)(100 + CreateCount); }
+    public bool SetSystemRequired(nint handle) { SetCount++; return !FailSet; }
+    public bool ClearSystemRequired(nint handle) { ClearCount++; return true; }
+    public void Close(nint handle) { CloseCount++; }
 }
