@@ -120,7 +120,7 @@ function recommend() {
     el('host').value = choice === 'win' ? 'Windows' : 'macOS';
   } else {
     link.removeAttribute('href');
-    setHeroCta('#downloads', 'Download v0.9.1 ↓');
+    setHeroCta('#downloads', 'Download v0.9.2 ↓');
   }
   el('suggestion').textContent = (
     choice === 'intel' ? 'Intel Macs require a local source build.' :
