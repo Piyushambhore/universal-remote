@@ -26,7 +26,7 @@
 <main id="main">
   <div class="wrap prose">
     <div>
-      <div class="eyebrow"><span class="dot" aria-hidden="true"></span> Privacy policy · Effective v0.7.8</div>
+      <div class="eyebrow"><span class="dot" aria-hidden="true"></span> Privacy policy · Effective v0.9.1</div>
       <h1>Your network stays yours.</h1>
       <p>Universal Remote has no accounts, no analytics, no advertising, no cloud relay, and no server operated by the project. Control traffic moves strictly between your phone and your own computer over private Wi-Fi.</p>
     </div>
@@ -40,7 +40,7 @@
         <li>A self-reported phone label (1–24 ASCII characters) shown for your visual check before approving.</li>
         <li>Validated remote-control messages (pointer deltas, click, scroll, plain text up to 80 UTF-16 units, media keys, and Calculator launch).</li>
       </ul>
-      <p>No session frames, typed text, device labels, or pairing tickets are logged or persisted to disk by the app.</p>
+      <p>No session frames, typed text, device labels, or pairing tickets are logged or persisted to disk by the app. Windows appends at most 20 sanitized lines (UTC timestamp, version, constant end reason, and configured duration) to <code>%LOCALAPPDATA%\UniversalRemote\last-session.log</code>. Optional Remote Desktop frames cross only the encrypted local <code>/v1/video</code> channel after explicit owner opt-in and are never saved.</p>
     </section>
 
     <section class="card">
@@ -82,7 +82,7 @@
 
 <footer class="foot">
   <div class="wrap foot-row">
-    <span>Universal Remote · MIT License · v0.7.8</span>
+    <span>Universal Remote · MIT License · v0.9.1</span>
     <div class="foot-links">
       <a href="/">Home</a>
       <a href="/#downloads">Download</a>
