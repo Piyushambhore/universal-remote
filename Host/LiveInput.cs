@@ -13,7 +13,7 @@ internal sealed class LiveInput(IDesktop desktop) : IDisposable
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (Dragging && cmd.Op is not ("move" or "drag")) throw new InvalidDataException();
+            if (Dragging && cmd.Op is not ("move" or "abs" or "drag")) throw new InvalidDataException();
             if (cmd.Op is "text" or "key")
             {
                 if (cmd is { Op: "key", Value: "arm" }) return armed = desktop.Focus(true);

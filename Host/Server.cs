@@ -10,10 +10,23 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 namespace UniversalRemote;
 
 public sealed class Session(IDesktop desktop, Func<string, string, CancellationToken, Task<bool>> approve,
-    TimeProvider clock, CancellationToken ownerStop, Action<string>? connected = null, Func<bool>? safe = null, int duration = 900)
+    TimeProvider clock, CancellationToken ownerStop, Action<string>? connected = null, Func<bool>? safe = null, int duration = 900,
+    bool allowDesktop = false, MonitorInfo? monitor = null, Action<VideoStats>? onVideoStats = null,
+    Func<int, int, int, VideoFrame>? videoCaptureOverride = null)
 {
     public int Seconds { get; private set; } = 900;
     public string EndReason { get; private set; } = "";
+    public bool AllowDesktop { get; } = allowDesktop;
+    public MonitorInfo? SelectedMonitor { get; } = monitor;
+    VideoSession? video;
+    readonly object videoGate = new();
+    public VideoSession? ActiveVideo { get { lock (videoGate) return video; } }
+    public void StopVideo()
+    {
+        VideoSession? v;
+        lock (videoGate) { v = video; video = null; }
+        v?.Dispose();
+    }
     void SetReason(string reason) { if (EndReason.Length == 0) EndReason = reason; }
     public static int Duration(int requested, bool negotiated) => requested is 0 or 900 or 1800 or 3600
         ? negotiated ? requested : 900 : throw new ArgumentOutOfRangeException(nameof(requested));
@@ -74,7 +87,8 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
             if (Seconds != 0) stop.CancelAfter(TimeSpan.FromSeconds(Seconds));
             connected?.Invoke(label);
             if (!Safe) return;
-            await Send(socket, new object[] { 1, "online", desktop.Platform, live ? Wire.LiveCapabilities : Wire.Capabilities, Seconds }, stop.Token);
+            string[] caps = !live ? Wire.Capabilities : (AllowDesktop && SelectedMonitor != null ? Wire.DesktopCapabilities : Wire.LiveCapabilities);
+            await Send(socket, new object[] { 1, "online", desktop.Platform, caps, Seconds }, stop.Token);
             var input = new Bucket(40, live ? 90 : 50, clock);
             var launch = new Bucket(1, 0.1, clock);
             var typing = new Bucket(live ? 18 : 2, live ? 32 : 2, clock);
@@ -107,10 +121,29 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                 int seconds = Seconds == 0 ? 0 : Seconds - (int)clock.GetElapsedTime(since).TotalSeconds;
                 if (Seconds != 0 && seconds <= 0) { SetReason("session-expired"); return; }
                 if (cmd.Op == "bye") { SetReason("client-bye"); return; }
-                if (!live && cmd.Op is "key" or "drag") { SetReason("invalid-frame"); return; }
+                if (!live && cmd.Op is "key" or "drag" or "abs" or "desktop") { SetReason("invalid-frame"); return; }
                 if (cmd.Op == "status")
                 {
                     await Send(socket, new object[] { 1, "status", seconds }, stop.Token);
+                    continue;
+                }
+                if (cmd.Op == "desktop")
+                {
+                    if (!AllowDesktop || SelectedMonitor == null)
+                    {
+                        await Send(socket, new object[] { 1, "focus", seq }, stop.Token);
+                        continue;
+                    }
+                    if (cmd.Value == "stop")
+                    {
+                        StopVideo();
+                        await Send(socket, new object[] { 1, "ack", seq }, stop.Token);
+                        continue;
+                    }
+                    StopVideo();
+                    var createdVideo = new VideoSession(SelectedMonitor, clock, stop.Token, () => Safe, onVideoStats, videoCaptureOverride);
+                    lock (videoGate) video = createdVideo;
+                    await Send(socket, new object[] { 1, "desktop", createdVideo.Token, SelectedMonitor.Width, SelectedMonitor.Height, SelectedMonitor.Index }, stop.Token);
                     continue;
                 }
                 if (!(cmd.Op switch
@@ -146,6 +179,7 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
         catch (Exception) { SetReason("socket-closed"); /* Fail closed. Never record frames or tickets. */ }
         finally
         {
+            StopVideo();
             try { stream?.Dispose(); }
             catch { /* A failed OS release must not prevent socket teardown. */ }
             if (EndReason.Length == 0) SetReason("socket-closed");
@@ -246,6 +280,15 @@ public static class Server
             res.Headers["Referrer-Policy"] = "no-referrer";
             res.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
             res.Headers["Content-Security-Policy"] = $"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src wss://{authority}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+            if (req.Path.Value == "/v1/video")
+            {
+                var activeVideo = session.ActiveVideo;
+                if (!ctx.WebSockets.IsWebSocketRequest || origin.Count != 1 || activeVideo == null || !activeVideo.TryOpen())
+                { res.StatusCode = 403; return; }
+                using var vSocket = await ctx.WebSockets.AcceptWebSocketAsync();
+                await activeVideo.Run(vSocket, ctx.RequestAborted);
+                return;
+            }
             if (req.Path.Value == "/v1")
             {
                 if (!ctx.WebSockets.IsWebSocketRequest || origin.Count != 1 || !session.TryOpen())

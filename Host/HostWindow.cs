@@ -90,6 +90,19 @@ public sealed class HostWindow : Window
         ItemsSource = new[] { "15 minutes", "30 minutes", "1 hour", "Until disconnect" },
         SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40
     };
+    readonly CheckBox allowDesktop = new()
+    {
+        Content = "Allow Remote Desktop (stream selected monitor to phone)",
+        IsChecked = false, FontSize = 13.5, FontWeight = FontWeight.SemiBold,
+        Foreground = Ink("#181D29")
+    };
+    readonly ComboBox monitorSelect = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40
+    };
+    readonly TextBlock streamStatus = Label("Not streaming.", 12.5, "#1747CC", FontWeight.SemiBold);
+    readonly Button stopViewing = ButtonFor("Stop screen streaming");
+    List<MonitorInfo> availableMonitors = [];
     Session? current;
     bool openEnded;
     readonly Button allow = ButtonFor("Approve this phone", accent: true);
@@ -126,7 +139,7 @@ public sealed class HostWindow : Window
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.8.1", 11.5, "#1747CC", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.0", 11.5, "#1747CC", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);
@@ -203,6 +216,8 @@ public sealed class HostWindow : Window
             }
         };
         address.SelectionChanged += (_, _) => UpdateIdentityPreview();
+        allowDesktop.IsCheckedChanged += (_, _) => monitorSelect.IsEnabled = allowDesktop.IsChecked == true && availableMonitors.Count > 0;
+        stopViewing.Click += (_, _) => { current?.StopVideo(); streamStatus.Text = "Screen streaming stopped by owner."; };
         stop.Click += (_, _) => Cancel();
         allow.Click += (_, _) => Decide();
         timer.Tick += (_, _) => UpdateTime();
@@ -226,8 +241,17 @@ public sealed class HostWindow : Window
         {
             address.ItemsSource = new[] { "Sample network" };
             address.SelectedIndex = 0;
+            availableMonitors = [new MonitorInfo(0, "DISPLAY1", 0, 0, 1920, 1080, true)];
         }
-        else Addresses();
+        else
+        {
+            Addresses();
+            availableMonitors = Monitors.List();
+        }
+        monitorSelect.ItemsSource = availableMonitors;
+        monitorSelect.SelectedIndex = availableMonitors.Count > 0 ? 0 : -1;
+        monitorSelect.IsEnabled = false;
+        allowDesktop.IsEnabled = availableMonitors.Count > 0;
         SyncModeFields();
         Setup("No connection. Select Pair to start.");
     }
@@ -323,8 +347,15 @@ public sealed class HostWindow : Window
         AutomationProperties.SetName(duration, "Access duration");
         panel.Children.Add(Label("Access after approval"));
         panel.Children.Add(duration);
+        AutomationProperties.SetName(allowDesktop, "Allow Remote Desktop");
+        AutomationProperties.SetName(monitorSelect, "Monitor to stream");
+        if (OperatingSystem.IsWindows() || fixture)
+        {
+            panel.Children.Add(allowDesktop);
+            panel.Children.Add(monitorSelect);
+        }
         panel.Children.Add(start);
-        panel.Children.Add(Label("Included in 0.8.1: live keyboard (Type tab), hold-to-drag, two-finger scroll, media, Calculator, and session duration. Saved trusted devices and nearby discovery are in separate preview candidate v0.8.8.", 12, "#485574"));
+        panel.Children.Add(Label("Included in 0.9.0: Remote Desktop (live Windows monitor stream + touch/zoom/pan), live keyboard (Type tab + Esc), hold-to-drag, two-finger scroll, media, Calculator, and session duration.", 12, "#485574"));
         panel.Children.Add(options);
         options.IsExpanded = address.SelectedItem as string == "127.0.0.1";
         SyncModeFields();
@@ -421,6 +452,8 @@ public sealed class HostWindow : Window
         panel.Children.Add(Label("The phone supplies this name. Enter the six digits shown on your phone.", 13.5, "#46536F"));
         panel.Children.Add(digits);
         panel.Children.Add(Label("Approving grants pointer, clicks, typing, shortcuts (including paste), media keys and Calculator. Close private windows first.", 12.5, "#485574"));
+        if (current?.AllowDesktop == true && current.SelectedMonitor is { } mon)
+            panel.Children.Add(Label($"Remote Desktop ON: will stream {mon.Label} live to this phone while unlocked.", 13, "#9F1830", FontWeight.SemiBold));
         int limit = current?.Seconds ?? 900;
         panel.Children.Add(Label(limit == 0 ? "Access until disconnect. Stay at this computer." :
             $"Access for {limit / 60} minutes. Stay at this computer.", 14, "#1747CC", FontWeight.SemiBold));
@@ -445,6 +478,12 @@ public sealed class HostWindow : Window
         panel.Children.Add(Label("Approved for this session", 13, "#1747CC", FontWeight.SemiBold));
         panel.Children.Add(Label(label, 24, "#181D29", FontWeight.Bold));
         panel.Children.Add(Label("Pointer, scroll, text, media and Calculator controls are active. Keep this window open while connected.", 13.5, "#46536F"));
+        if (current?.AllowDesktop == true && current.SelectedMonitor is { } mon)
+        {
+            streamStatus.Text = $"Remote Desktop ready for {mon.Label}. Waiting for phone to start viewing.";
+            panel.Children.Add(streamStatus);
+            panel.Children.Add(stopViewing);
+        }
         hint.Text = "Press Escape or minimize this window to disconnect. Pair again to reconnect.";
     }
 
@@ -505,8 +544,22 @@ public sealed class HostWindow : Window
             token.ThrowIfCancellationRequested();
             if (!safety.Refresh()) throw new SetupError("Setup took too long. Check your network and select Pair.");
             var serverCert = hostIdentity?.Certificate ?? certificate!;
-            var session = current = new Session(new NativeDesktop(), Approve, TimeProvider.System, token,
-                label => Dispatcher.UIThread.Invoke(() => { token.ThrowIfCancellationRequested(); Connected(label); }), safety.Safe, duration.SelectedIndex switch { 1 => 1800, 2 => 3600, 3 => 0, _ => 900 });
+            bool desktopEnabled = direct && allowDesktop.IsChecked == true && monitorSelect.SelectedItem is MonitorInfo;
+            MonitorInfo? selectedMon = desktopEnabled ? (MonitorInfo)monitorSelect.SelectedItem! : null;
+            var nativeDesktop = new NativeDesktop();
+            nativeDesktop.SetMonitor(selectedMon);
+            var session = current = new Session(nativeDesktop, Approve, TimeProvider.System, token,
+                label => Dispatcher.UIThread.Invoke(() => { token.ThrowIfCancellationRequested(); Connected(label); }),
+                safety.Safe, duration.SelectedIndex switch { 1 => 1800, 2 => 3600, 3 => 0, _ => 900 },
+                allowDesktop: desktopEnabled,
+                monitor: selectedMon,
+                onVideoStats: stats => Dispatcher.UIThread.Post(() =>
+                {
+                    if (closed || current == null) return;
+                    streamStatus.Text = stats.Streaming
+                        ? $"Streaming {selectedMon?.Label}: {stats.Width}×{stats.Height} · {stats.Fps:F1} fps · {stats.LastBytes / 1024} KB (q={stats.Quality})"
+                        : "Screen streaming stopped.";
+                }));
             await using var app = Server.Build(binding, serverCert, session);
             using var stopping = app.Lifetime.ApplicationStopping.Register(lifetime.Cancel);
             try
@@ -578,7 +631,7 @@ public sealed class HostWindow : Window
                 "idle-timeout" or "rate-limit" or "invalid-frame" or "input-error" or "socket-closed" => reason,
                 _ => "closed"
             };
-            string entry = $"{DateTimeOffset.UtcNow:O} version=0.8.1 reason={safeReason} duration={configuredSeconds}s";
+            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.0 reason={safeReason} duration={configuredSeconds}s";
             var lines = File.Exists(logPath) ? File.ReadAllLines(logPath).TakeLast(19).ToList() : [];
             lines.Add(entry);
             File.WriteAllLines(logPath, lines);
@@ -632,6 +685,9 @@ public sealed class HostWindow : Window
         Connected("Example phone");
         if (!stop.IsVisible) throw new InvalidOperationException();
         if (stop.Content as string != "Disconnect") throw new InvalidOperationException();
+        allowDesktop.IsChecked = true;
+        if (!monitorSelect.IsEnabled || availableMonitors.Count == 0) throw new InvalidOperationException();
+        allowDesktop.IsChecked = false;
         Setup("Synthetic fixture complete");
         modeSelect.SelectedIndex = 1;
         if (!trustedFields.IsVisible) throw new InvalidOperationException();

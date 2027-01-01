@@ -25,6 +25,9 @@ class RemoteClient(
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Offline())
     val state: StateFlow<SessionState> = _state.asStateFlow()
+    private val videoClient = VideoClient(clockMillis)
+    val videoState: StateFlow<VideoUiState> = videoClient.state
+    private var activePayload: PairPayload? = null
     @Volatile var lastDisconnectReason: String = ""
         private set
 
@@ -69,6 +72,7 @@ class RemoteClient(
 
         machine.beginPairing()
         activeClient = client
+        activePayload = payload
         _state.value = SessionState.Pairing(payload.origin, payload.shortFingerprint)
         val ws = client.newWebSocket(request, Listener(payload, label))
         activeSocket = ws
@@ -146,6 +150,25 @@ class RemoteClient(
 
     fun sendMove(dx: Int, dy: Int): Boolean =
         sendCommandIfCapable("pointer", flushMoves = false, allowDuringDrag = true) { seq -> WireProtocol.encodeMove(seq, dx, dy) }
+
+    fun sendAbs(nx: Int, ny: Int): Boolean =
+        sendCommandIfCapable("desktop1", flushMoves = false, allowDuringDrag = true) { seq -> WireProtocol.encodeAbs(seq, nx, ny) }
+
+    fun tapAt(nx: Int, ny: Int): Boolean = synchronized(lock) {
+        sendAbs(nx, ny) && sendClick()
+    }
+
+    fun dragStartAt(expected: Long, nx: Int, ny: Int): Boolean = synchronized(lock) {
+        sendAbs(nx, ny) && live(expected, "drag", "down")
+    }
+
+    fun startDesktopView(): Boolean =
+        sendCommandIfCapable("desktop1", flushMoves = true) { seq -> WireProtocol.encodeDesktop(seq, "start") }
+
+    fun stopDesktopView(): Boolean {
+        videoClient.stop("Screen viewing stopped.")
+        return sendCommandIfCapable("desktop1", flushMoves = true) { seq -> WireProtocol.encodeDesktop(seq, "stop") }
+    }
 
     fun sendClick(): Boolean =
         sendCommandIfCapable("pointer", flushMoves = true, receipt = "click") { seq -> WireProtocol.encodeClick(seq) }
@@ -299,6 +322,8 @@ class RemoteClient(
     }
 
     private fun disconnectInternal(message: String, graceful: Boolean = false) {
+        videoClient.stop("")
+        activePayload = null
         receipts.reset()
         watchdog?.cancel(false)
         watchdog = null
@@ -423,6 +448,12 @@ class RemoteClient(
                                 setConnectedNotice("Typing paused: click a text field on your computer first.")
                             } else if (type in setOf("text", "arm", "key")) {
                                 keyboard(if (type == "arm") "Ready to type" else "Input confirmed")
+                            }
+                        }
+                        is ServerMessage.Desktop -> {
+                            val p = activePayload
+                            if (p != null) {
+                                videoClient.start(p, msg.token, msg.width, msg.height, msg.monitorIndex)
                             }
                         }
                         is ServerMessage.Slow -> {

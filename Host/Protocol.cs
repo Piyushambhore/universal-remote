@@ -22,7 +22,8 @@ public static class Wire
     public static readonly string[] Capabilities = ["pointer", "text", "media", "calculator"];
 
     public static readonly string[] LiveCapabilities = [.. Capabilities, "live1"];
-    public static bool Key(string key) => key is "arm" or "backspace" or "enter" or "tab" or
+    public static readonly string[] DesktopCapabilities = [.. LiveCapabilities, "desktop1"];
+    public static bool Key(string key) => key is "arm" or "esc" or "backspace" or "enter" or "tab" or
         "left" or "right" or "up" or "down" or "shiftLeft" or "shiftRight" or "shiftUp" or "shiftDown" or
         "shiftTab" or "copy" or "paste" or "undo" or "next" or "previous";
 
@@ -53,6 +54,7 @@ public static class Wire
         Require(ref r, JsonTokenType.String);
         Command command;
         if (r.ValueTextEquals("move"u8)) command = new("move", Number(ref r, 100), Number(ref r, 100));
+        else if (r.ValueTextEquals("abs"u8)) command = new("abs", Range(ref r, 0, Monitors.NormMax), Range(ref r, 0, Monitors.NormMax));
         else if (r.ValueTextEquals("scroll"u8)) command = new("scroll", Number(ref r, 5));
         else if (r.ValueTextEquals("click"u8)) command = new("click");
         else if (r.ValueTextEquals("status"u8)) command = new("status");
@@ -68,6 +70,7 @@ public static class Wire
                     !value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029') => new("text", Value: value),
                 "key" when Key(value) => new("key", Value: value),
                 "drag" when value is "down" or "up" => new("drag", Value: value),
+                "desktop" when value is "start" or "stop" => new("desktop", Value: value),
                 "media" when value is "toggle" or "up" or "down" or "mute" => new("media", Value: value),
                 "launch" when value == "calculator" => new("launch", Value: value),
                 _ => throw new InvalidDataException()
@@ -82,6 +85,13 @@ public static class Wire
     {
         Require(ref reader, JsonTokenType.Number);
         if (!reader.TryGetInt32(out var n) || n < -limit || n > limit) throw new InvalidDataException();
+        return n;
+    }
+
+    static int Range(ref Utf8JsonReader reader, int min, int max)
+    {
+        Require(ref reader, JsonTokenType.Number);
+        if (!reader.TryGetInt32(out var n) || n < min || n > max) throw new InvalidDataException();
         return n;
     }
 

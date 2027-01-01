@@ -24,6 +24,7 @@ sealed interface ServerMessage {
     data class Online(val platform: String, val capabilities: Set<String>, val seconds: Int) : ServerMessage
     data class Status(val seconds: Int) : ServerMessage
     data class Receipt(val sequence: Int, val accepted: Boolean) : ServerMessage
+    data class Desktop(val token: String, val width: Int, val height: Int, val monitorIndex: Int) : ServerMessage
     data object Slow : ServerMessage
 }
 
@@ -31,11 +32,13 @@ object WireProtocol {
     const val VERSION = 1
     const val MAX_FRAME_BYTES = 1024
     const val MAX_OUTBOUND_QUEUE_BYTES = 4096L
-    val KNOWN_CAPABILITIES = setOf("pointer", "text", "media", "calculator", "live1")
+    const val NORM_MAX = 10000
+    val KNOWN_CAPABILITIES = setOf("pointer", "text", "media", "calculator", "live1", "desktop1")
     val ALLOWED_MEDIA = setOf("toggle", "up", "down", "mute")
 
     private val DIGITS_6 = Regex("^[0-9]{6}$")
     private val NONCE_HEX = Regex("^[0-9A-Fa-f]{32}$")
+    private val TOKEN_22 = Regex("^[A-Za-z0-9_-]{22}$")
 
     fun encodePair(ticket: String, label: String): String {
         val arr = JSONArray().put(VERSION).put("pair").put(ticket).put(label)
@@ -53,6 +56,19 @@ object WireProtocol {
         val cx = dx.coerceIn(-100, 100)
         val cy = dy.coerceIn(-100, 100)
         return checkSize(JSONArray().put(VERSION).put(sequence).put("move").put(cx).put(cy).toString())
+    }
+
+    fun encodeAbs(sequence: Int, nx: Int, ny: Int): String {
+        require(sequence >= 1) { "Invalid sequence." }
+        val cx = nx.coerceIn(0, NORM_MAX)
+        val cy = ny.coerceIn(0, NORM_MAX)
+        return checkSize(JSONArray().put(VERSION).put(sequence).put("abs").put(cx).put(cy).toString())
+    }
+
+    fun encodeDesktop(sequence: Int, action: String): String {
+        require(sequence >= 1) { "Invalid sequence." }
+        require(action == "start" || action == "stop") { "Invalid desktop action." }
+        return checkSize(JSONArray().put(VERSION).put(sequence).put("desktop").put(action).toString())
     }
 
     fun encodeClick(sequence: Int): String {
@@ -79,7 +95,7 @@ object WireProtocol {
         return checkSize(JSONArray().put(VERSION).put(sequence).put(op).put(value).toString())
     }
 
-    private val keys = setOf("arm", "backspace", "enter", "tab", "left", "right", "up", "down",
+    private val keys = setOf("arm", "esc", "backspace", "enter", "tab", "left", "right", "up", "down",
         "shiftLeft", "shiftRight", "shiftUp", "shiftDown", "shiftTab", "copy", "paste", "undo", "next", "previous")
 
     fun encodeMedia(sequence: Int, action: String): String {
@@ -159,6 +175,17 @@ object WireProtocol {
                 require(arr.length() == 3 && seq is Int && seq > 0)
                 ServerMessage.Receipt(seq, kind == "ack")
             }
+            "desktop" -> {
+                require(arr.length() == 6) { "Invalid desktop grant frame." }
+                val token = arr.get(2)
+                val w = arr.get(3)
+                val h = arr.get(4)
+                val monIdx = arr.get(5)
+                require(token is String && TOKEN_22.matches(token)) { "Invalid video token." }
+                require(w is Int && w in 1..16384 && h is Int && h in 1..16384) { "Invalid monitor dimensions." }
+                require(monIdx is Int && monIdx in 0..15) { "Invalid monitor index." }
+                ServerMessage.Desktop(token, w, h, monIdx)
+            }
             "slow" -> {
                 require(arr.length() == 2) { "Invalid slow frame." }
                 ServerMessage.Slow
@@ -230,6 +257,10 @@ class ProtocolStateMachine {
             require(phase == Phase.CONNECTED && "live1" in capabilities && msg.sequence <= sequence)
             null
         }
+        is ServerMessage.Desktop -> {
+            require(phase == Phase.CONNECTED && "desktop1" in capabilities)
+            null
+        }
         is ServerMessage.Slow -> {
             require(phase == Phase.CONNECTED) { "Unexpected slow message." }
             null
@@ -266,4 +297,76 @@ internal class Receipts {
     }
     fun expired(now: Long) = pending.peekFirst()?.let { now - it.sent >= 3000L } ?: false
     fun reset() = pending.clear()
+}
+
+data class RawVideoFrame(val seq: Long, val width: Int, val height: Int, val jpeg: ByteArray)
+
+object VideoProtocol {
+    const val HEADER_BYTES = 8
+    const val MAX_FRAME_BYTES = 512 * 1024
+
+    fun parseFrame(bytes: ByteArray): RawVideoFrame {
+        require(bytes.size > HEADER_BYTES && bytes.size <= HEADER_BYTES + MAX_FRAME_BYTES) {
+            "Video frame out of bounds."
+        }
+        val seq = ((bytes[0].toLong() and 0xFF) shl 24) or
+            ((bytes[1].toLong() and 0xFF) shl 16) or
+            ((bytes[2].toLong() and 0xFF) shl 8) or
+            (bytes[3].toLong() and 0xFF)
+        val width = ((bytes[4].toInt() and 0xFF) shl 8) or (bytes[5].toInt() and 0xFF)
+        val height = ((bytes[6].toInt() and 0xFF) shl 8) or (bytes[7].toInt() and 0xFF)
+        require(seq > 0L && width in 2..4096 && height in 2..4096) { "Invalid video header." }
+        // Require JPEG SOI marker (FF D8).
+        require((bytes[HEADER_BYTES].toInt() and 0xFF) == 0xFF && (bytes[HEADER_BYTES + 1].toInt() and 0xFF) == 0xD8) {
+            "Unexpected video payload."
+        }
+        val jpeg = bytes.copyOfRange(HEADER_BYTES, bytes.size)
+        return RawVideoFrame(seq, width, height, jpeg)
+    }
+
+    fun encodeVideoHello(token: String): String =
+        JSONArray().put(WireProtocol.VERSION).put("video").put(token).toString()
+
+    fun encodeVideoAck(seq: Long): String =
+        JSONArray().put(WireProtocol.VERSION).put(seq).toString()
+}
+
+object CoordinateMapper {
+    /**
+     * Maps a touch point in the view coordinate system onto normalized [0..10000]
+     * coordinates on the fit-center desktop image, accounting for zoom and pan.
+     * Returns null if the touch lands in a letterbox margin outside the image.
+     */
+    fun mapTouchToNormalized(
+        touchX: Float,
+        touchY: Float,
+        viewW: Float,
+        viewH: Float,
+        frameW: Int,
+        frameH: Int,
+        zoom: Float = 1f,
+        panX: Float = 0f,
+        panY: Float = 0f
+    ): Pair<Int, Int>? {
+        if (viewW <= 0f || viewH <= 0f || frameW <= 0 || frameH <= 0 || zoom <= 0f) return null
+        // Undo centered zoom & pan transform to recover unscaled view coordinate.
+        val cx = viewW / 2f
+        val cy = viewH / 2f
+        val unscaledX = ((touchX - cx - panX) / zoom) + cx
+        val unscaledY = ((touchY - cy - panY) / zoom) + cy
+
+        // Fit-center image rectangle inside (viewW, viewH).
+        val scale = minOf(viewW / frameW.toFloat(), viewH / frameH.toFloat())
+        val drawW = frameW * scale
+        val drawH = frameH * scale
+        val left = (viewW - drawW) / 2f
+        val top = (viewH - drawH) / 2f
+
+        val u = (unscaledX - left) / drawW
+        val v = (unscaledY - top) / drawH
+        if (u < 0f || u > 1f || v < 0f || v > 1f) return null
+        val nx = (u * WireProtocol.NORM_MAX).toInt().coerceIn(0, WireProtocol.NORM_MAX)
+        val ny = (v * WireProtocol.NORM_MAX).toInt().coerceIn(0, WireProtocol.NORM_MAX)
+        return nx to ny
+    }
 }

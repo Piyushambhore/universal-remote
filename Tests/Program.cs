@@ -197,7 +197,163 @@ await Smoke.Run(approve: false);
 await Smoke.Run(revoke: true);
 await Smoke.RunV2Pinned();
 await RunDragTimeoutAndEndReasonRegression();
+await RunRemoteDesktopProtocolAndVideoRegression();
 return await Smoke.Run();
+
+static async Task RunRemoteDesktopProtocolAndVideoRegression()
+{
+    // 1. Coordinate mapping across primary and offset secondary monitors.
+    var primary = new MonitorInfo(0, "DISPLAY1", 0, 0, 1920, 1080, true);
+    var (p0x, p0y) = Monitors.MapNormalizedToVirtualDesktop(primary, 0, 0, 0, 0, 1920, 1080);
+    var (pcx, pcy) = Monitors.MapNormalizedToVirtualDesktop(primary, 5000, 5000, 0, 0, 1920, 1080);
+    var (p1x, p1y) = Monitors.MapNormalizedToVirtualDesktop(primary, 10000, 10000, 0, 0, 1920, 1080);
+    if (p0x != 0 || p0y != 0 || p1x != 65535 || p1y != 65535 || Math.Abs(pcx - 32768) > 10 || Math.Abs(pcy - 32768) > 10)
+        throw new Exception("Primary monitor mapping mismatch");
+
+    var secondary = new MonitorInfo(1, "DISPLAY2", -1920, 0, 1920, 1080, false);
+    var (slx, _) = Monitors.MapNormalizedToVirtualDesktop(secondary, 0, 0, -1920, 0, 3840, 1080);
+    var (srx, _) = Monitors.MapNormalizedToVirtualDesktop(secondary, 10000, 0, -1920, 0, 3840, 1080);
+    if (slx != 0 || Math.Abs(srx - 32768) > 50)
+        throw new Exception($"Secondary monitor mapping mismatch: {slx}, {srx}");
+
+    // 2. Scaling helper.
+    if (DesktopCapture.FitWithin(1920, 1080, 1280, 720) != (1280, 720)) throw new Exception("FitWithin 1080p");
+    if (DesktopCapture.FitWithin(2560, 1440, 1280, 720) != (1280, 720)) throw new Exception("FitWithin 1440p");
+    if (DesktopCapture.FitWithin(800, 600, 1280, 720) != (800, 600)) throw new Exception("FitWithin small");
+
+    // 3. Wire validation for abs, desktop, esc.
+    if (Wire.ReadCommand("[1,1,\"abs\",0,10000]"u8.ToArray(), 1) != new Command("abs", 0, 10000))
+        throw new Exception("Valid abs rejected");
+    if (Wire.ReadCommand("[1,1,\"desktop\",\"start\"]"u8.ToArray(), 1) != new Command("desktop", Value: "start"))
+        throw new Exception("Valid desktop start rejected");
+    if (Wire.ReadCommand("[1,1,\"key\",\"esc\"]"u8.ToArray(), 1) != new Command("key", Value: "esc"))
+        throw new Exception("Valid esc key rejected");
+    foreach (var bad in new[] { "[1,1,\"abs\",-1,0]", "[1,1,\"abs\",10001,0]", "[1,1,\"desktop\",\"evil\"]" })
+    {
+        try { Wire.ReadCommand(Encoding.UTF8.GetBytes(bad), 1); throw new Exception("Accepted " + bad); }
+        catch (InvalidDataException) { }
+    }
+
+    // 4. Synthetic JPEG encoding on Windows (no real user desktop pixels captured).
+    byte[] synthJpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0xFF, 0xD9];
+    if (OperatingSystem.IsWindows())
+    {
+        using var cap = new DesktopCapture(primary);
+        int w = 64, h = 36;
+        var bgra = new byte[w * h * 4];
+        for (int i = 0; i < bgra.Length; i += 4) { bgra[i] = 0x20; bgra[i + 1] = 0x60; bgra[i + 2] = 0xE0; bgra[i + 3] = 0xFF; }
+        var pin = System.Runtime.InteropServices.GCHandle.Alloc(bgra, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            synthJpeg = cap.EncodeBgraToJpeg(pin.AddrOfPinnedObject(), w, h, w * 4, 65);
+            if (synthJpeg.Length < 100 || synthJpeg[0] != 0xFF || synthJpeg[1] != 0xD8)
+                throw new Exception("GDI+ synthetic JPEG encode failed");
+        }
+        finally { pin.Free(); }
+    }
+
+    // 5. Video auth denied when allowDesktop=false.
+    using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+    using (var id = HostIdentity.CreateEphemeral(IPAddress.Loopback))
+    {
+        var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
+        var desktop = new TestTarget();
+        var session = new Session(desktop, (_, _, _) => Task.FromResult(true), TimeProvider.System, stop.Token, allowDesktop: false);
+        await using var app = Server.Build(binding, id.Certificate, session);
+        await app.StartAsync(stop.Token);
+        string origin = app.Urls.Single();
+        using var ws = new System.Net.WebSockets.ClientWebSocket();
+        ws.Options.Proxy = null;
+        ws.Options.SetRequestHeader("Origin", origin);
+        ws.Options.SetRequestHeader("X-UR-Input", "live1");
+        ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+        await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
+        Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
+            System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+        async Task<string> Recv() { var b = new byte[1024]; var r = await ws.ReceiveAsync(b.AsMemory(), stop.Token); return Encoding.UTF8.GetString(b, 0, r.Count); }
+        await Send(1, "pair", session.Ticket, "NoDesktop");
+        await Recv();
+        var appMsg = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+        await Send(1, "ready", appMsg[2].GetString()!);
+        var online = await Recv();
+        if (online.Contains("desktop1")) throw new Exception("desktop1 advertised when disabled");
+        await Send(1, 1, "desktop", "start");
+        if (!(await Recv()).Contains("\"focus\"")) throw new Exception("desktop start should be denied when disabled");
+        await Send(1, 2, "bye");
+        await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+        await app.StopAsync(stop.Token);
+    }
+
+    // 6. Full authenticated /v1 + /v1/video loopback stream with synthetic frame, token replay rejection, abs+click, and clean stop.
+    using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+    using (var id = HostIdentity.CreateEphemeral(IPAddress.Loopback))
+    {
+        var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
+        var desktop = new TestTarget();
+        var session = new Session(desktop, (_, _, _) => Task.FromResult(true), TimeProvider.System, stop.Token,
+            allowDesktop: true, monitor: primary,
+            videoCaptureOverride: (mw, mh, q) => new VideoFrame(64, 36, q, synthJpeg));
+        await using var app = Server.Build(binding, id.Certificate, session);
+        await app.StartAsync(stop.Token);
+        string origin = app.Urls.Single();
+        using var ws = new System.Net.WebSockets.ClientWebSocket();
+        ws.Options.Proxy = null;
+        ws.Options.SetRequestHeader("Origin", origin);
+        ws.Options.SetRequestHeader("X-UR-Input", "live1");
+        ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+        await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
+        Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
+            System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+        async Task<string> Recv() { var b = new byte[1024]; var r = await ws.ReceiveAsync(b.AsMemory(), stop.Token); return Encoding.UTF8.GetString(b, 0, r.Count); }
+        await Send(1, "pair", session.Ticket, "DesktopClient");
+        await Recv();
+        var appMsg = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+        await Send(1, "ready", appMsg[2].GetString()!);
+        var online = await Recv();
+        if (!online.Contains("desktop1")) throw new Exception("desktop1 missing when enabled");
+        await Send(1, 1, "desktop", "start");
+        var grant = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+        if (grant[1].GetString() != "desktop") throw new Exception("Expected desktop grant");
+        string vToken = grant[2].GetString()!;
+
+        using (var vws = new System.Net.WebSockets.ClientWebSocket())
+        {
+            vws.Options.Proxy = null;
+            vws.Options.SetRequestHeader("Origin", origin);
+            vws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+            await vws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1/video"), stop.Token);
+            var helloBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new object[] { 1, "video", vToken });
+            await vws.SendAsync(helloBytes, System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+            var fbuf = new byte[128 * 1024];
+            var fr = await vws.ReceiveAsync(fbuf.AsMemory(), stop.Token);
+            if (fr.MessageType != System.Net.WebSockets.WebSocketMessageType.Binary || fr.Count <= 8 || fbuf[8] != 0xFF || fbuf[9] != 0xD8)
+                throw new Exception("Expected binary JPEG video frame");
+            var ackBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new object[] { 1, 1 });
+            await vws.SendAsync(ackBytes, System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+        }
+        // Replaying the same video token must be rejected.
+        using (var badV = new System.Net.WebSockets.ClientWebSocket())
+        {
+            badV.Options.Proxy = null;
+            badV.Options.SetRequestHeader("Origin", origin);
+            badV.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+            try { await badV.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1/video"), stop.Token); throw new Exception("Replayed video socket accepted"); }
+            catch (System.Net.WebSockets.WebSocketException) { }
+        }
+        await Send(1, 2, "abs", 5000, 5000);
+        await Send(1, 3, "click");
+        if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected click ack");
+        await Send(1, 4, "desktop", "stop");
+        if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected desktop stop ack");
+        await Send(1, 5, "bye");
+        await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+        if (!desktop.History.Select(c => c.Op).SequenceEqual(new[] { "abs", "click" }))
+            throw new Exception("Unexpected abs/click history");
+        await app.StopAsync(stop.Token);
+    }
+
+    Console.WriteLine("PASS Remote Desktop monitor mapping, JPEG encode, desktop1 auth, /v1/video stream, replay rejection, and abs+click.");
+}
 
 static async Task RunDragTimeoutAndEndReasonRegression()
 {

@@ -61,6 +61,8 @@ public sealed class NativeDesktop : IDesktop
     static extern bool GetGUIThreadInfo(uint thread, ref FocusInfo info);
 
     (nint Window, nint Control) target;
+    MonitorInfo? selectedMonitor;
+    public void SetMonitor(MonitorInfo? monitor) => selectedMonitor = monitor;
     public bool Focus(bool capture)
     {
         if (OperatingSystem.IsMacOS()) return MacEvent(capture ? -3 : -4, 0, 0, "") == 1;
@@ -82,7 +84,7 @@ public sealed class NativeDesktop : IDesktop
     {
         int vk = key switch
         {
-            "backspace" => 8, "tab" or "shiftTab" => 9, "enter" => 13,
+            "backspace" => 8, "tab" or "shiftTab" => 9, "enter" => 13, "esc" => 27,
             "previous" => 33, "next" => 34, "left" or "shiftLeft" => 37,
             "up" or "shiftUp" => 38, "right" or "shiftRight" => 39, "down" or "shiftDown" => 40,
             "copy" => 67, "paste" => 86, "undo" => 90, _ => throw new InvalidDataException()
@@ -119,6 +121,14 @@ public sealed class NativeDesktop : IDesktop
             return;
         }
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        if (cmd.Op == "abs")
+        {
+            var mon = selectedMonitor ?? Monitors.List().FirstOrDefault() ?? throw new InvalidOperationException();
+            var (vx, vy, vw, vh) = Monitors.VirtualScreenBounds();
+            var (ax, ay) = Monitors.MapNormalizedToVirtualDesktop(mon, cmd.X, cmd.Y, vx, vy, vw, vh);
+            SendPairs(new("abs", ax, ay), events => SendInput((uint)events.Length, events, 40));
+            return;
+        }
         SendPairs(cmd, events => SendInput((uint)events.Length, events, 40));
     }
 
@@ -127,6 +137,7 @@ public sealed class NativeDesktop : IDesktop
         Input[] events = cmd.Op switch
         {
             "move" => [new() { X = cmd.X, Y = cmd.Y, MouseFlags = 1 }],
+            "abs" => [new() { X = cmd.X, Y = cmd.Y, MouseFlags = 0x0001 | 0x4000 | 0x8000 }],
             "scroll" => [new() { Data = cmd.X * 120, MouseFlags = 0x800 }],
             "click" => [new() { MouseFlags = 2 }, new() { MouseFlags = 4 }],
             "drag" => [new() { MouseFlags = cmd.Value == "down" ? 2 : 4 }],

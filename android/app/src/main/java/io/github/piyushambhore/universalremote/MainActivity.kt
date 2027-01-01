@@ -1,6 +1,7 @@
 package io.github.piyushambhore.universalremote
 
 import android.Manifest
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
@@ -17,6 +18,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -139,6 +148,7 @@ private fun UniversalRemoteApp(client: RemoteClient) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     val state by client.state.collectAsState()
+    val videoState by client.videoState.collectAsState()
     val sessionEpoch = (state as? SessionState.Connected)?.epoch ?: -1
     var scanning by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf("") }
@@ -188,6 +198,7 @@ private fun UniversalRemoteApp(client: RemoteClient) {
 
     UniversalRemoteScreen(
         state = state,
+        videoState = videoState,
         deviceLabel = deviceLabel,
         onDeviceLabelChange = { deviceLabel = it.take(24) },
         notice = localError.ifEmpty { (state as? SessionState.Offline)?.notice.orEmpty() },
@@ -223,13 +234,27 @@ private fun UniversalRemoteApp(client: RemoteClient) {
         onScrollSample = { delta -> client.onScrollSample(delta) },
         onLive = { op, value -> client.live(sessionEpoch, op, value) },
         onMedia = { act -> client.sendMedia(act) },
-        onCalculator = { client.launchCalculator() }
+        onCalculator = { client.launchCalculator() },
+        onStartDesktop = { client.startDesktopView() },
+        onStopDesktop = { client.stopDesktopView() },
+        onAbsMove = { nx, ny -> client.sendAbs(nx, ny) },
+        onTapAt = { nx, ny -> client.tapAt(nx, ny) },
+        onDragStartAt = { nx, ny -> client.dragStartAt(sessionEpoch, nx, ny) },
+        onToggleOrientation = {
+            val current = activity?.resources?.configuration?.orientation
+            activity?.requestedOrientation = if (current == Configuration.ORIENTATION_LANDSCAPE) {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+        }
     )
 }
 
 @Composable
 internal fun UniversalRemoteScreen(
     state: SessionState,
+    videoState: VideoUiState = VideoUiState(),
     deviceLabel: String,
     onDeviceLabelChange: (String) -> Unit,
     notice: String,
@@ -244,7 +269,13 @@ internal fun UniversalRemoteScreen(
     onScrollSample: (Float) -> Unit,
     onLive: (String, String) -> Boolean,
     onMedia: (String) -> Boolean,
-    onCalculator: () -> Boolean
+    onCalculator: () -> Boolean,
+    onStartDesktop: () -> Boolean = { false },
+    onStopDesktop: () -> Boolean = { false },
+    onAbsMove: (Int, Int) -> Boolean = { _, _ -> false },
+    onTapAt: (Int, Int) -> Boolean = { _, _ -> false },
+    onDragStartAt: (Int, Int) -> Boolean = { _, _ -> false },
+    onToggleOrientation: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -276,6 +307,7 @@ internal fun UniversalRemoteScreen(
             )
             is SessionState.Connected -> ConnectedView(
                 state = state,
+                videoState = videoState,
                 onDisconnect = { onDisconnect("Disconnected.") },
                 onMoveSample = onMoveSample,
                 onFlushMoves = onFlushMoves,
@@ -285,7 +317,13 @@ internal fun UniversalRemoteScreen(
                 onScrollSample = onScrollSample,
                 onLive = onLive,
                 onMedia = onMedia,
-                onCalculator = onCalculator
+                onCalculator = onCalculator,
+                onStartDesktop = onStartDesktop,
+                onStopDesktop = onStopDesktop,
+                onAbsMove = onAbsMove,
+                onTapAt = onTapAt,
+                onDragStartAt = onDragStartAt,
+                onToggleOrientation = onToggleOrientation
             )
         }
     }
@@ -484,14 +522,14 @@ private fun OfflineView(
             }
 
             Text(
-                text = "Private Wi-Fi · Pinned TLS · v0.8.1",
+                text = "Private Wi-Fi · Pinned TLS · v0.9.0",
                 color = TextTertiary,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
             )
             Text(
-                text = "Includes live keyboard (Type tab), hold-to-drag, two-finger scroll & session duration. Saved devices & nearby discovery are in preview v0.8.8.",
+                text = "Windows PC → Phone Remote Desktop (opt-in on unlocked PC), live keyboard, hold-to-drag, scroll & media.",
                 color = TextTertiary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
@@ -583,6 +621,7 @@ private fun VerifyView(digits: String, origin: String, fingerprint: String, onCa
 @Composable
 private fun ConnectedView(
     state: SessionState.Connected,
+    videoState: VideoUiState,
     onDisconnect: () -> Unit,
     onMoveSample: (Float, Float, Float) -> Unit,
     onFlushMoves: () -> Unit,
@@ -592,8 +631,16 @@ private fun ConnectedView(
     onScrollSample: (Float) -> Unit,
     onLive: (String, String) -> Boolean,
     onMedia: (String) -> Boolean,
-    onCalculator: () -> Boolean
+    onCalculator: () -> Boolean,
+    onStartDesktop: () -> Boolean,
+    onStopDesktop: () -> Boolean,
+    onAbsMove: (Int, Int) -> Boolean,
+    onTapAt: (Int, Int) -> Boolean,
+    onDragStartAt: (Int, Int) -> Boolean,
+    onToggleOrientation: () -> Unit
 ) {
+    val hasDesktop = "desktop1" in state.capabilities
+    var desktopMode by remember(state.epoch, hasDesktop) { mutableStateOf(hasDesktop) }
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showMedia by remember { mutableStateOf(true) }
@@ -602,6 +649,28 @@ private fun ConnectedView(
     val minutes = state.secondsLeft / 60
     val seconds = state.secondsLeft % 60
     val timerLabel = if (state.secondsLeft == 0) "Until disconnect" else "%d:%02d".format(minutes, seconds)
+
+    if (hasDesktop && desktopMode) {
+        androidx.compose.runtime.LaunchedEffect(state.epoch) {
+            onStartDesktop()
+        }
+        RemoteDesktopView(
+            state = state,
+            videoState = videoState,
+            timerLabel = timerLabel,
+            onSwitchToTrackpad = { onStopDesktop(); desktopMode = false },
+            onRetryStream = { onStartDesktop() },
+            onStopStream = { onStopDesktop() },
+            onDisconnect = onDisconnect,
+            onAbsMove = onAbsMove,
+            onTapAt = onTapAt,
+            onDragStartAt = onDragStartAt,
+            onScrollStep = onScrollStep,
+            onLive = onLive,
+            onToggleOrientation = onToggleOrientation
+        )
+        return
+    }
 
     // Persistent compact connected header with always-visible Disconnect.
     Row(
@@ -679,12 +748,15 @@ private fun ConnectedView(
                 }
             }
 
-            // Visible capability strip so implemented 0.8 features are immediately discoverable.
+            // Visible capability strip so implemented 0.9 features are immediately discoverable.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (hasDesktop) {
+                    TabChip("Desktop", false, Modifier) { desktopMode = true }
+                }
                 if ("live1" in state.capabilities) CapabilityBadge("Live keys")
                 if ("pointer" in state.capabilities) CapabilityBadge("Drag")
                 if ("pointer" in state.capabilities) CapabilityBadge("Scroll")
@@ -851,7 +923,7 @@ private fun KeyboardPanel(state: SessionState.Connected, live: (String, String) 
         }, modifier = Modifier.fillMaxWidth().height(54.dp))
     }
     val rows = listOf(
-        listOf("Backspace" to "backspace", "Enter" to "enter", "Tab" to "tab"),
+        listOf("Esc" to "esc", "Backspace" to "backspace", "Enter" to "enter", "Tab" to "tab"),
         listOf("Shift" to "shift", "←" to "left", "↑" to "up", "↓" to "down", "→" to "right"),
         listOf("Copy" to "copy", "Paste" to "paste", "Undo" to "undo"),
         listOf("Previous slide" to "previous", "Next slide" to "next")
@@ -1148,4 +1220,257 @@ private fun CleanField(
             cursorColor = CobaltBright
         )
     )
+}
+
+@Composable
+private fun RemoteDesktopView(
+    state: SessionState.Connected,
+    videoState: VideoUiState,
+    timerLabel: String,
+    onSwitchToTrackpad: () -> Unit,
+    onRetryStream: () -> Unit,
+    onStopStream: () -> Unit,
+    onDisconnect: () -> Unit,
+    onAbsMove: (Int, Int) -> Boolean,
+    onTapAt: (Int, Int) -> Boolean,
+    onDragStartAt: (Int, Int) -> Boolean,
+    onScrollStep: (Int) -> Boolean,
+    onLive: (String, String) -> Boolean,
+    onToggleOrientation: () -> Unit
+) {
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    var showKeyboard by remember { mutableStateOf(false) }
+
+    val statsText = when {
+        videoState.streaming -> "${videoState.width}×${videoState.height} · %.0f fps · ${videoState.lastKb} KB".format(videoState.fps)
+        videoState.connecting -> "Connecting stream…"
+        videoState.notice.isNotEmpty() -> videoState.notice
+        else -> "Stream stopped"
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Compact top bar with honest measured stream telemetry and clear Disconnect.
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(SurfaceCard)
+                    .border(1.dp, Hairline, CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(7.dp).clip(CircleShape)
+                        .background(if (videoState.streaming) LiveGreen else VerifyAmber)
+                )
+                Text(
+                    statsText,
+                    color = TextPrimary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    timerLabel,
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    style = TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                )
+            }
+            TactileButton("Rotate", "Toggle landscape or portrait") { onToggleOrientation() }
+            Button(
+                onClick = onDisconnect,
+                modifier = Modifier.heightIn(min = 42.dp),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = DangerSurface, contentColor = DangerText),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+            ) {
+                Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        // Live Windows desktop canvas with zoom, pan, and exact normalized touch mapping.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black)
+                .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+                .onSizeChanged { viewSize = it }
+                .pointerInput(videoState.width, videoState.height) {
+                    awaitEachGesture {
+                        val first = awaitFirstDown()
+                        first.consume()
+                        var moved = false
+                        var pinched = false
+                        var dragging = false
+                        val startPos = first.position
+                        val startTime = first.uptimeMillis
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.size >= 2) {
+                                    pinched = true
+                                    if (dragging) { onLive("drag", "up"); dragging = false }
+                                    val zChange = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    val nextZoom = (zoom * zChange).coerceIn(1f, 4f)
+                                    val maxX = ((viewSize.width * (nextZoom - 1f)) / 2f).coerceAtLeast(0f)
+                                    val maxY = ((viewSize.height * (nextZoom - 1f)) / 2f).coerceAtLeast(0f)
+                                    zoom = nextZoom
+                                    panX = (panX + pan.x).coerceIn(-maxX, maxX)
+                                    panY = (panY + pan.y).coerceIn(-maxY, maxY)
+                                } else if (!pinched && pressed.size == 1) {
+                                    val lead = pressed.first()
+                                    val travel = (lead.position - startPos).getDistance()
+                                    val elapsed = lead.uptimeMillis - startTime
+                                    if (!moved && travel >= viewConfiguration.touchSlop) {
+                                        moved = true
+                                        val mapped = CoordinateMapper.mapTouchToNormalized(
+                                            startPos.x, startPos.y,
+                                            viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                            videoState.width, videoState.height,
+                                            zoom, panX, panY
+                                        )
+                                        if (mapped != null && elapsed >= 350L) {
+                                            dragging = onDragStartAt(mapped.first, mapped.second)
+                                        }
+                                    }
+                                    if (moved) {
+                                        val mapped = CoordinateMapper.mapTouchToNormalized(
+                                            lead.position.x, lead.position.y,
+                                            viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                            videoState.width, videoState.height,
+                                            zoom, panX, panY
+                                        )
+                                        if (mapped != null) {
+                                            if (dragging) onAbsMove(mapped.first, mapped.second)
+                                            else if (zoom > 1.01f) {
+                                                val delta = lead.position - lead.previousPosition
+                                                val maxX = ((viewSize.width * (zoom - 1f)) / 2f).coerceAtLeast(0f)
+                                                val maxY = ((viewSize.height * (zoom - 1f)) / 2f).coerceAtLeast(0f)
+                                                panX = (panX + delta.x).coerceIn(-maxX, maxX)
+                                                panY = (panY + delta.y).coerceIn(-maxY, maxY)
+                                            } else {
+                                                onAbsMove(mapped.first, mapped.second)
+                                            }
+                                        }
+                                    }
+                                }
+                                event.changes.forEach { it.consume() }
+                                if (pressed.isEmpty()) {
+                                    if (!moved && !pinched) {
+                                        val mapped = CoordinateMapper.mapTouchToNormalized(
+                                            startPos.x, startPos.y,
+                                            viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                            videoState.width, videoState.height,
+                                            zoom, panX, panY
+                                        )
+                                        if (mapped != null) onTapAt(mapped.first, mapped.second)
+                                    }
+                                    break
+                                }
+                            }
+                        } finally {
+                            if (dragging) onLive("drag", "up")
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            val bmp = videoState.bitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "Live Windows desktop",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = panX
+                            translationY = panY
+                        }
+                )
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Text(
+                        if (videoState.connecting) "Starting Windows screen stream…"
+                        else videoState.notice.ifEmpty { "Waiting for desktop stream…" },
+                        color = TextSecondary,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    if (!videoState.connecting) {
+                        Button(
+                            onClick = onRetryStream,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White)
+                        ) {
+                            Text("Start Viewing", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showKeyboard) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                KeyboardPanel(state, onLive)
+            }
+        }
+
+        // Bottom control strip: zoom, scroll, keyboard toggle, stream toggle, trackpad mode.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TactileButton("−", "Zoom out", Modifier.weight(0.7f)) {
+                zoom = (zoom - 0.5f).coerceAtLeast(1f)
+                if (zoom <= 1.01f) { panX = 0f; panY = 0f }
+            }
+            TactileButton("%.1f×".format(zoom), "Reset zoom", Modifier.weight(0.8f)) {
+                zoom = 1f; panX = 0f; panY = 0f
+            }
+            TactileButton("+", "Zoom in", Modifier.weight(0.7f)) {
+                zoom = (zoom + 0.5f).coerceAtMost(4f)
+            }
+            TactileButton("↑", "Scroll up", Modifier.weight(0.7f)) { onScrollStep(1) }
+            TactileButton("↓", "Scroll down", Modifier.weight(0.7f)) { onScrollStep(-1) }
+            TactileButton(if (showKeyboard) "Hide" else "Type", "Toggle keyboard and shortcuts", Modifier.weight(1f)) {
+                showKeyboard = !showKeyboard
+            }
+            TactileButton("Pad", "Switch to Trackpad mode", Modifier.weight(0.85f)) { onSwitchToTrackpad() }
+            if (videoState.streaming) {
+                TactileButton("Pause", "Stop screen streaming", Modifier.weight(0.9f)) { onStopStream() }
+            }
+        }
+    }
 }
