@@ -48,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -136,11 +137,26 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun UniversalRemoteApp(client: RemoteClient) {
     val context = LocalContext.current
+    val activity = context as? ComponentActivity
     val state by client.state.collectAsState()
     val sessionEpoch = (state as? SessionState.Connected)?.epoch ?: -1
     var scanning by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf("") }
     var deviceLabel by remember { mutableStateOf("Android phone") }
+
+    // Keep the phone screen awake only while actively connected so auto-lock
+    // does not trigger onStop() and silently terminate an active session.
+    val isConnected = state is SessionState.Connected
+    DisposableEffect(activity, isConnected) {
+        if (isConnected) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -468,11 +484,19 @@ private fun OfflineView(
             }
 
             Text(
-                text = "Private Wi-Fi · Pinned TLS · No accounts",
+                text = "Private Wi-Fi · Pinned TLS · v0.8.1",
                 color = TextTertiary,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+            )
+            Text(
+                text = "Includes live keyboard (Type tab), hold-to-drag, two-finger scroll & session duration. Saved devices & nearby discovery are in preview v0.8.8.",
+                color = TextTertiary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
             )
         }
     }
@@ -653,6 +677,19 @@ private fun ConnectedView(
                     TactileButton("↑", "Scroll up", Modifier.weight(0.9f)) { onScrollStep(1) }
                     TactileButton("↓", "Scroll down", Modifier.weight(0.9f)) { onScrollStep(-1) }
                 }
+            }
+
+            // Visible capability strip so implemented 0.8 features are immediately discoverable.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if ("live1" in state.capabilities) CapabilityBadge("Live keys")
+                if ("pointer" in state.capabilities) CapabilityBadge("Drag")
+                if ("pointer" in state.capabilities) CapabilityBadge("Scroll")
+                if ("media" in state.capabilities) CapabilityBadge("Media")
+                if ("calculator" in state.capabilities) CapabilityBadge("Calc")
             }
 
             // Cohesive secondary tool toggle bar (keeps default screen calm & uncluttered).
@@ -980,6 +1017,19 @@ private fun TrackpadRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CapabilityBadge(label: String) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(SurfaceCard)
+            .border(1.dp, Hairline, CircleShape)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+    ) {
+        Text(label, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

@@ -25,6 +25,8 @@ class RemoteClient(
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Offline())
     val state: StateFlow<SessionState> = _state.asStateFlow()
+    @Volatile var lastDisconnectReason: String = ""
+        private set
 
     private val lock = Any()
     private var epoch = 0L
@@ -325,6 +327,22 @@ class RemoteClient(
         } catch (_: Exception) {
         }
         _state.value = SessionState.Offline(message)
+        if (message.isNotEmpty() && message != "Starting a new session." && message != "Closed.") {
+            lastDisconnectReason = message
+        }
+    }
+
+    private fun describeHostCloseReason(raw: String): String = when (raw) {
+        "client-bye" -> "Session ended cleanly."
+        "session-expired" -> "Session duration ended on your computer. Pair again for a new session."
+        "owner-revoked" -> "Computer stopped access (window closed, locked, or Wi-Fi changed). Pair again."
+        "drag-timeout" -> "Host released a paused drag after 3 seconds without signal (drag-timeout)."
+        "idle-timeout" -> "No signal reached your computer for 20 seconds (idle-timeout)."
+        "rate-limit" -> "Input limit reached on your computer (rate-limit). Pair again."
+        "invalid-frame" -> "Computer rejected an unexpected message (invalid-frame)."
+        "input-error" -> "Windows blocked desktop input (elevated window or lock screen)."
+        "socket-closed" -> "Connection closed by your computer or Wi-Fi network (socket-closed)."
+        else -> "Session ended. Pair again with a fresh QR code."
     }
 
     private inner class Listener(
@@ -399,7 +417,10 @@ class RemoteClient(
                         is ServerMessage.Receipt -> {
                             val type = receipts.take(msg.sequence)
                             if (!msg.accepted) {
-                                disconnectInternal("Focus changed. Input stopped. Check your computer and pair again.")
+                                // Focus changed or no editable field selected: disarm typing ONLY.
+                                // Never kill the entire remote session on a harmless focus check.
+                                keyboard("Select a text field on your computer, then tap here.")
+                                setConnectedNotice("Typing paused: click a text field on your computer first.")
                             } else if (type in setOf("text", "arm", "key")) {
                                 keyboard(if (type == "arm") "Ready to type" else "Input confirmed")
                             }
@@ -427,7 +448,7 @@ class RemoteClient(
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             synchronized(lock) {
                 if (activeSocket === webSocket) {
-                    disconnectInternal("Session ended. Pair again with a fresh QR code.")
+                    disconnectInternal(describeHostCloseReason(reason))
                 }
             }
         }
@@ -435,7 +456,7 @@ class RemoteClient(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             synchronized(lock) {
                 if (activeSocket === webSocket) {
-                    disconnectInternal("Session ended. Pair again with a fresh QR code.")
+                    disconnectInternal(describeHostCloseReason(reason))
                 }
             }
         }

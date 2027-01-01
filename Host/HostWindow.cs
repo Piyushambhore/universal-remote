@@ -126,7 +126,7 @@ public sealed class HostWindow : Window
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.8.0", 11.5, "#1747CC", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.8.1", 11.5, "#1747CC", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);
@@ -324,7 +324,7 @@ public sealed class HostWindow : Window
         panel.Children.Add(Label("Access after approval"));
         panel.Children.Add(duration);
         panel.Children.Add(start);
-        panel.Children.Add(Label("Scan the code. Approve one phone. Older clients stop after 15 minutes."));
+        panel.Children.Add(Label("Included in 0.8.1: live keyboard (Type tab), hold-to-drag, two-finger scroll, media, Calculator, and session duration. Saved trusted devices and nearby discovery are in separate preview candidate v0.8.8.", 12, "#485574"));
         panel.Children.Add(options);
         options.IsExpanded = address.SelectedItem as string == "127.0.0.1";
         SyncModeFields();
@@ -516,6 +516,7 @@ public sealed class HostWindow : Window
                 ShowPair(binding.Origin, session.Ticket, hostIdentity);
                 await session.Ended.WaitAsync(token);
                 message = DescribeEndReason(session.EndReason, direct);
+                RecordSanitizedSessionEnd(session.EndReason, session.Seconds);
             }
             finally
             {
@@ -562,6 +563,27 @@ public sealed class HostWindow : Window
             password.Text = digits.Text = "";
             if (!closed) Setup(message);
         }
+    }
+
+    static void RecordSanitizedSessionEnd(string reason, int configuredSeconds)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UniversalRemote");
+            Directory.CreateDirectory(dir);
+            string logPath = Path.Combine(dir, "last-session.log");
+            string safeReason = reason switch
+            {
+                "client-bye" or "session-expired" or "owner-revoked" or "drag-timeout" or
+                "idle-timeout" or "rate-limit" or "invalid-frame" or "input-error" or "socket-closed" => reason,
+                _ => "closed"
+            };
+            string entry = $"{DateTimeOffset.UtcNow:O} version=0.8.1 reason={safeReason} duration={configuredSeconds}s";
+            var lines = File.Exists(logPath) ? File.ReadAllLines(logPath).TakeLast(19).ToList() : [];
+            lines.Add(entry);
+            File.WriteAllLines(logPath, lines);
+        }
+        catch { /* Non-fatal sanitized telemetry file. */ }
     }
 
     static string DescribeEndReason(string reason, bool direct) => reason switch

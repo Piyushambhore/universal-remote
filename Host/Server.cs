@@ -93,7 +93,7 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                 {
                     bytes = await ReadFrame(socket, buffer, idle.Token);
                 }
-                catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+                catch (OperationCanceledException) when (idle.IsCancellationRequested && !stop.IsCancellationRequested)
                 {
                     SetReason(dragging ? "drag-timeout" : "idle-timeout");
                     return;
@@ -147,9 +147,22 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
         {
             try { stream?.Dispose(); }
             catch { /* A failed OS release must not prevent socket teardown. */ }
+            if (EndReason.Length == 0) SetReason("socket-closed");
+            await TrySendClose(socket, EndReason);
             try { socket.Abort(); }
             finally { if (mine) done.TrySetResult(); }
         }
+    }
+
+    static async Task TrySendClose(WebSocket ws, string reason)
+    {
+        if (ws.State is not (WebSocketState.Open or WebSocketState.CloseReceived)) return;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, cts.Token);
+        }
+        catch { /* Best effort only; socket.Abort() runs next. */ }
     }
 
     static async Task<ReadOnlyMemory<byte>> Receive(WebSocket ws, byte[] buffer, CancellationToken token, int seconds)

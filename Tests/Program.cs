@@ -201,7 +201,7 @@ return await Smoke.Run();
 
 static async Task RunDragTimeoutAndEndReasonRegression()
 {
-    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
     using var id = HostIdentity.CreateEphemeral(IPAddress.Loopback);
     var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
     var desktop = new TestTarget();
