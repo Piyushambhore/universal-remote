@@ -93,7 +93,8 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                 {
                     bytes = await ReadFrame(socket, buffer, idle.Token);
                 }
-                catch (OperationCanceledException) when (idle.IsCancellationRequested && !stop.IsCancellationRequested)
+                catch (Exception) when (idle.IsCancellationRequested && !ownerStop.IsCancellationRequested && Safe &&
+                    (Seconds == 0 || Within(since, startedUtc, Seconds)) && clock.GetElapsedTime(last).TotalSeconds >= timeout - 0.2)
                 {
                     SetReason(dragging ? "drag-timeout" : "idle-timeout");
                     return;
