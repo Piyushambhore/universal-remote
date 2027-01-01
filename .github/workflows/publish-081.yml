@@ -1,0 +1,49 @@
+name: Publish verified 0.8.1 packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-081.yml]
+concurrency: publish-universal-remote-081
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'Piyushambhore/universal-remote' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_RUN: '53068816544'
+      EXPECTED: dcc0843ba93370d17ccd6d197fd26fbc068da3e3
+    steps:
+      - name: Verify tag, repository, source workflow and run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.8.1" --jq .object.sha)" = "$EXPECTED"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" | jq -e '
+            .head_sha == env.EXPECTED and .repository.id == 1519907925 and
+            .head_branch == "v0.8.1" and .path == ".github/workflows/ci.yml" and
+            .event == "push"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs" | jq -e '
+            (.jobs | map(select(.name == "android" or .name == "controller" or .name == "desktop (windows-latest)" or .name == "desktop (macos-latest)" or .name == "verify-release")) | length == 5) and
+            (.jobs | map(select(.name == "android" or .name == "controller" or .name == "desktop (windows-latest)" or .name == "desktop (macos-latest)" or .name == "verify-release")) | all(.conclusion == "success"))'
+      - uses: actions/checkout@v4
+        with:
+          ref: dcc0843ba93370d17ccd6d197fd26fbc068da3e3
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53068816544
+          pattern: preview-*
+          path: release
+          merge-multiple: true
+      - name: Publish once and verify desktop and Android assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -lh release
+          GITHUB_SHA="$EXPECTED" bash ci/publish-081.sh
