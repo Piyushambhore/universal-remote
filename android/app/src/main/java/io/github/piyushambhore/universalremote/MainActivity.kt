@@ -15,7 +15,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,6 +137,7 @@ class MainActivity : ComponentActivity() {
 private fun UniversalRemoteApp(client: RemoteClient) {
     val context = LocalContext.current
     val state by client.state.collectAsState()
+    val sessionEpoch = (state as? SessionState.Connected)?.epoch ?: -1
     var scanning by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf("") }
     var deviceLabel by remember { mutableStateOf("Android phone") }
@@ -202,7 +205,7 @@ private fun UniversalRemoteApp(client: RemoteClient) {
         onClick = { client.sendClick() },
         onScrollStep = { delta -> client.sendScroll(delta) },
         onScrollSample = { delta -> client.onScrollSample(delta) },
-        onSendText = { txt -> client.sendText(txt) },
+        onLive = { op, value -> client.live(sessionEpoch, op, value) },
         onMedia = { act -> client.sendMedia(act) },
         onCalculator = { client.launchCalculator() }
     )
@@ -223,7 +226,7 @@ internal fun UniversalRemoteScreen(
     onClick: () -> Boolean,
     onScrollStep: (Int) -> Boolean,
     onScrollSample: (Float) -> Unit,
-    onSendText: (String) -> Boolean,
+    onLive: (String, String) -> Boolean,
     onMedia: (String) -> Boolean,
     onCalculator: () -> Boolean
 ) {
@@ -264,7 +267,7 @@ internal fun UniversalRemoteScreen(
                 onClick = onClick,
                 onScrollStep = onScrollStep,
                 onScrollSample = onScrollSample,
-                onSendText = onSendText,
+                onLive = onLive,
                 onMedia = onMedia,
                 onCalculator = onCalculator
             )
@@ -563,19 +566,18 @@ private fun ConnectedView(
     onClick: () -> Boolean,
     onScrollStep: (Int) -> Boolean,
     onScrollSample: (Float) -> Unit,
-    onSendText: (String) -> Boolean,
+    onLive: (String, String) -> Boolean,
     onMedia: (String) -> Boolean,
     onCalculator: () -> Boolean
 ) {
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var textInput by remember { mutableStateOf("") }
     var showMedia by remember { mutableStateOf(true) }
     var showType by remember { mutableStateOf(false) }
     val sensitivity = remember { mutableFloatStateOf(1.5f) }
     val minutes = state.secondsLeft / 60
     val seconds = state.secondsLeft % 60
-    val timerLabel = "%d:%02d".format(minutes, seconds)
+    val timerLabel = if (state.secondsLeft == 0) "Until disconnect" else "%d:%02d".format(minutes, seconds)
 
     // Persistent compact connected header with always-visible Disconnect.
     Row(
@@ -691,26 +693,9 @@ private fun ConnectedView(
                     TactileButton("Mute", "Mute or unmute volume", Modifier.weight(1f)) { onMedia("mute") }
                 }
             } else if (showType && "text" in state.capabilities) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CleanField(
-                        value = textInput,
-                        onValueChange = { textInput = it.take(80) },
-                        label = "Type plain text",
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = { if (textInput.isNotEmpty() && onSendText(textInput)) textInput = "" },
-                        modifier = Modifier.height(54.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White)
-                    ) {
-                        Text("Send", fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                if ("live1" in state.capabilities) {
+                    androidx.compose.runtime.key(state.epoch) { KeyboardPanel(state, onLive) }
+                } else Text("Update the computer app to use live typing.", color = TextSecondary)
             } else if ("pointer" in state.capabilities) {
                 Column(
                     modifier = Modifier
@@ -778,7 +763,8 @@ private fun ConnectedView(
                 onFlushMoves = onFlushMoves,
                 onCancelMotion = onCancelMotion,
                 onClick = onClick,
-                onScrollSample = onScrollSample
+                onScrollSample = onScrollSample,
+                drag = if ("live1" in state.capabilities) { value -> onLive("drag", value) } else null
             )
             Column(
                 modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
@@ -801,10 +787,49 @@ private fun ConnectedView(
                     onFlushMoves = onFlushMoves,
                     onCancelMotion = onCancelMotion,
                     onClick = onClick,
-                    onScrollSample = onScrollSample
+                    onScrollSample = onScrollSample,
+                drag = if ("live1" in state.capabilities) { value -> onLive("drag", value) } else null
                 )
             }
             controlsContent()
+        }
+    }
+}
+
+@Composable
+private fun KeyboardPanel(state: SessionState.Connected, live: (String, String) -> Boolean) {
+    var editor by remember { mutableStateOf<LiveEditor?>(null) }
+    var issue by remember { mutableStateOf(false) }
+    var shift by remember { mutableStateOf(false) }
+    Text("Select a field on the computer. Tap below. Do not type passwords.", color = TextSecondary, fontSize = 13.sp)
+    Box(Modifier.fillMaxWidth().heightIn(min = 54.dp)
+        .clip(RoundedCornerShape(14.dp)).background(SurfaceRecessed), contentAlignment = Alignment.Center) {
+        Text(if (issue) "Edit stopped. Tap to start again." else state.keyboard,
+            color = if (issue) DangerText else TextPrimary)
+        AndroidView(factory = { context ->
+            LiveEditor(context, { op, value ->
+                if (op == "key" && value == "arm") issue = false
+                live(op, value)
+            }, { issue = true }).also { editor = it }
+        }, modifier = Modifier.fillMaxWidth().height(54.dp))
+    }
+    val rows = listOf(
+        listOf("Backspace" to "backspace", "Enter" to "enter", "Tab" to "tab"),
+        listOf("Shift" to "shift", "←" to "left", "↑" to "up", "↓" to "down", "→" to "right"),
+        listOf("Copy" to "copy", "Paste" to "paste", "Undo" to "undo"),
+        listOf("Previous slide" to "previous", "Next slide" to "next")
+    )
+    for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for ((label, key) in row) {
+            TactileButton(if (key == "shift" && shift) "Shift ✓" else label, key,
+                Modifier.weight(if (key == "backspace" || key == "shift") 1.5f else 1f)) {
+                if (key == "shift") shift = !shift
+                else {
+                    val shifted = shift && key in listOf("tab", "left", "right", "up", "down")
+                    editor?.shortcut(if (shifted) "shift" + key.replaceFirstChar { it.uppercase() } else key)
+                    shift = false
+                }
+            }
         }
     }
 }
@@ -817,7 +842,8 @@ private fun TrackpadRow(
     onFlushMoves: () -> Unit,
     onCancelMotion: () -> Unit,
     onClick: () -> Boolean,
-    onScrollSample: (Float) -> Unit
+    onScrollSample: (Float) -> Unit,
+    drag: ((String) -> Boolean)?
 ) {
     var padActive by remember { mutableStateOf(false) }
     var railActive by remember { mutableStateOf(false) }
@@ -834,18 +860,59 @@ private fun TrackpadRow(
                     color = if (padActive) CobaltBright else Hairline,
                     shape = RoundedCornerShape(22.dp)
                 )
-                .semantics { contentDescription = "Trackpad. Drag to move cursor, tap to click." }
-                .pointerInput(Unit) {
-                    detectTapGestures { onClick() }
-                }
-                .pointerInput(sensitivity) {
-                    detectDragGestures(
-                        onDragStart = { padActive = true },
-                        onDragEnd = { padActive = false; onFlushMoves() },
-                        onDragCancel = { padActive = false; onCancelMotion() }
-                    ) { change, dragAmount ->
-                        change.consume()
-                        onMoveSample(dragAmount.x, dragAmount.y, sensitivity)
+                .semantics { contentDescription = "Trackpad. Swipe to move, tap to click. Scroll with two fingers." }
+                .pointerInput(sensitivity, drag != null) {
+                    awaitEachGesture {
+                        val first = awaitFirstDown()
+                        first.consume()
+                        var scrolling = false
+                        var moved = false
+                        var held = false
+                        var done = false
+                        var previousTime = first.uptimeMillis
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.changes.any { it.isConsumed }) break
+                                val fingers = event.changes.filter { it.pressed }
+                                val lead = event.changes.first()
+                                val elapsed = lead.uptimeMillis - first.uptimeMillis
+                                if (fingers.size > 1) {
+                                    if (held) break
+                                    if (!scrolling) onFlushMoves()
+                                    scrolling = true
+                                    val dy = fingers.sumOf { (it.position.y - it.previousPosition.y).toDouble() }
+                                    onScrollSample(-dy.toFloat() / fingers.size / 22f)
+                                } else if (!scrolling) {
+                                    val delta = lead.position - lead.previousPosition
+                                    val travel = lead.position - first.position
+                                    val start = !moved && travel.getDistance() >= viewConfiguration.touchSlop
+                                    if (start) {
+                                        moved = true
+                                        if (elapsed >= 400 && drag != null) held = drag("down")
+                                    }
+                                    if (moved) {
+                                        val d = if (start) travel else delta
+                                        val speed = d.getDistance() / (lead.uptimeMillis - previousTime).coerceAtLeast(1)
+                                        val gain = (0.72f + speed * 0.36f).coerceIn(0.72f, 1.65f)
+                                        onMoveSample(d.x, d.y, sensitivity * gain)
+                                    }
+                                }
+                                previousTime = lead.uptimeMillis
+                                padActive = true
+                                event.changes.forEach { it.consume() }
+                                if (fingers.isEmpty()) {
+                                    onFlushMoves()
+                                    if (!moved && !scrolling && elapsed < 350) onClick()
+                                    done = true
+                                    break
+                                }
+                            }
+                        } finally {
+                            if (!done) onCancelMotion()
+                            if (held) drag?.invoke("up")
+                            padActive = false
+                        }
                     }
                 },
             contentAlignment = Alignment.Center
@@ -865,7 +932,7 @@ private fun TrackpadRow(
                 }
             }
             Text(
-                text = "Drag to move · Tap to click",
+                text = if (drag == null) "Move · Tap · Two fingers to scroll" else "Tap · Hold to drag · Two fingers to scroll",
                 color = if (padActive) TextSecondary else TextTertiary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium

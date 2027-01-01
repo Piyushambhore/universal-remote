@@ -88,6 +88,10 @@ test('narrow, landscape, reduced motion, offline', async ({page}) => {
 test('motion tail precedes click and cancelled input does not leak', async ({page}) => {
   const {messages} = await setup(page);
   await page.locator('#pad').evaluate(pad => {
+    // Keep this synthetic burst inside one frame even on a busy runner.
+    // Actual elapsed wall time may otherwise split a valid coalesced delta.
+    const now = performance.now();
+    Object.defineProperty(performance, 'now', {configurable: true, value: () => now});
     pad.setPointerCapture = () => {};
     const at = (type, clientX) => pad.dispatchEvent(new PointerEvent(type, {pointerId:7, clientX}));
     at('pointerdown',0);
@@ -99,6 +103,7 @@ test('motion tail precedes click and cancelled input does not leak', async ({pag
     at('pointermove',10);
     at('pointermove',12);
     at('pointercancel',12);
+    delete performance.now;
   });
   await page.waitForTimeout(90);
   expect(messages.slice(2)).toEqual([[1,1,'move',15,0],[1,2,'move',9,0],[1,3,'click'],[1,4,'move',15,0]]);

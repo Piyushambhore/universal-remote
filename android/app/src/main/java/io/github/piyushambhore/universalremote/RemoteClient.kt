@@ -27,6 +27,9 @@ class RemoteClient(
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
     private val lock = Any()
+    private var epoch = 0L
+    private val receipts = Receipts()
+    private var watchdog: ScheduledFuture<*>? = null
     private val machine = ProtocolStateMachine()
     private val moveCoalescer = MoveCoalescer()
     private val scheduler = ScheduledThreadPoolExecutor(1) { r: Runnable ->
@@ -57,6 +60,7 @@ class RemoteClient(
             .url(payload.wsUrl)
             .header("Host", payload.authority)
             .header("Origin", payload.origin)
+            .header("X-UR-Input", "live1")
             .build()
 
         machine.beginPairing()
@@ -140,16 +144,18 @@ class RemoteClient(
         sendCommandIfCapable("pointer", flushMoves = false) { seq -> WireProtocol.encodeMove(seq, dx, dy) }
 
     fun sendClick(): Boolean =
-        sendCommandIfCapable("pointer", flushMoves = true) { seq -> WireProtocol.encodeClick(seq) }
+        sendCommandIfCapable("pointer", flushMoves = true, receipt = "click") { seq -> WireProtocol.encodeClick(seq) }
 
     fun sendScroll(delta: Int): Boolean =
         sendCommandIfCapable("pointer", flushMoves = true) { seq -> WireProtocol.encodeScroll(seq, delta) }
 
-    fun sendText(text: String): Boolean {
-        return try {
-            sendCommandIfCapable("text", flushMoves = true) { seq -> WireProtocol.encodeText(seq, text) }
-        } catch (e: IllegalArgumentException) {
-            setConnectedNotice(e.message ?: "Invalid text.")
+    fun live(expected: Long, op: String, value: String): Boolean = synchronized(lock) {
+        if (expected != epoch || "live1" !in machine.capabilities) return false
+        val kind = if (op == "key" && value == "arm") "arm" else op
+        try {
+            sendCommandIfCapable("live1", true, kind) { WireProtocol.encodeLive(it, op, value) }
+        } catch (_: IllegalArgumentException) {
+            setConnectedNotice("Edit not sent. Use short, plain text.")
             false
         }
     }
@@ -175,7 +181,7 @@ class RemoteClient(
         scheduler.shutdownNow()
     }
 
-    private fun sendCommandIfCapable(cap: String, flushMoves: Boolean, builder: (Int) -> String): Boolean {
+    private fun sendCommandIfCapable(cap: String, flushMoves: Boolean, receipt: String? = null, builder: (Int) -> String): Boolean {
         synchronized(lock) {
             val ws = activeSocket ?: return false
             if (machine.phase != ProtocolStateMachine.Phase.CONNECTED || cap !in machine.capabilities) {
@@ -187,6 +193,15 @@ class RemoteClient(
             if (ws.queueSize() + frameBytes > WireProtocol.MAX_OUTBOUND_QUEUE_BYTES) {
                 disconnectInternal("The connection is too slow. Pair again.")
                 return false
+            }
+            if (receipt != null && "live1" in machine.capabilities) {
+                try {
+                    receipts.record(machine.sequence, receipt, now())
+                } catch (_: IllegalArgumentException) {
+                    disconnectInternal("Too many unconfirmed actions. Check your computer before you pair again.")
+                    return false
+                }
+                if (receipt in setOf("text", "arm", "key")) keyboard("Waiting for computer…")
             }
             val sent = ws.send(json)
             if (!sent) {
@@ -214,6 +229,11 @@ class RemoteClient(
         }
     }
 
+    private fun keyboard(message: String) {
+        val current = _state.value as? SessionState.Connected ?: return
+        _state.value = current.copy(keyboard = message)
+    }
+
     private fun setConnectedNotice(notice: String) {
         val current = _state.value
         if (current is SessionState.Connected) {
@@ -222,6 +242,9 @@ class RemoteClient(
     }
 
     private fun disconnectInternal(message: String, graceful: Boolean = false) {
+        receipts.reset()
+        watchdog?.cancel(false)
+        watchdog = null
         heartbeatTask?.cancel(false)
         heartbeatTask = null
         pairDeadlineTask?.cancel(false)
@@ -289,7 +312,15 @@ class RemoteClient(
                             pairDeadlineTask?.cancel(false)
                             pairDeadlineTask = null
                             lastStatusAt.set(clockMillis())
+                            epoch++
+                            watchdog = scheduler.scheduleWithFixedDelay({
+                                synchronized(lock) {
+                                    if (webSocket === activeSocket && receipts.expired(now()))
+                                        disconnectInternal("Input unconfirmed. Check your computer. Nothing will be retried.")
+                                }
+                            }, 1, 1, TimeUnit.SECONDS)
                             _state.value = SessionState.Connected(
+                                epoch = epoch,
                                 platform = msg.platform,
                                 capabilities = msg.capabilities,
                                 secondsLeft = msg.seconds,
@@ -305,6 +336,14 @@ class RemoteClient(
                             val current = _state.value
                             if (current is SessionState.Connected) {
                                 _state.value = current.copy(secondsLeft = msg.seconds)
+                            }
+                        }
+                        is ServerMessage.Receipt -> {
+                            val type = receipts.take(msg.sequence)
+                            if (!msg.accepted) {
+                                disconnectInternal("Focus changed. Input stopped. Check your computer and pair again.")
+                            } else if (type in setOf("text", "arm", "key")) {
+                                keyboard(if (type == "arm") "Ready to type" else "Input confirmed")
                             }
                         }
                         is ServerMessage.Slow -> {

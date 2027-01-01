@@ -10,8 +10,11 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 namespace UniversalRemote;
 
 public sealed class Session(IDesktop desktop, Func<string, string, CancellationToken, Task<bool>> approve,
-    TimeProvider clock, CancellationToken ownerStop, Action<string>? connected = null, Func<bool>? safe = null)
+    TimeProvider clock, CancellationToken ownerStop, Action<string>? connected = null, Func<bool>? safe = null, int duration = 900)
 {
+    public int Seconds { get; private set; } = 900;
+    public static int Duration(int requested, bool negotiated) => requested is 0 or 900 or 1800 or 3600
+        ? negotiated ? requested : 900 : throw new ArgumentOutOfRangeException(nameof(requested));
     public string Ticket { get; } = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(16));
     readonly long created = clock.GetTimestamp();
     readonly DateTimeOffset issued = clock.GetUtcNow();
@@ -29,9 +32,10 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
     public bool Available => Safe && !Claimed && Within(created, issued, 120);
     public bool TryOpen() => Available && attempts.Take();
 
-    public async Task Run(WebSocket socket, CancellationToken aborted)
+    public async Task Run(WebSocket socket, CancellationToken aborted, bool live = false, bool time = false)
     {
         bool mine = false;
+        LiveInput? stream = null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ownerStop, aborted);
         try
         {
@@ -40,6 +44,12 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
             var label = Wire.ReadHello(hello, Ticket);
             if (!Available || Interlocked.CompareExchange(ref claimed, 1, 0) != 0) return;
             mine = true;
+            Seconds = Duration(duration, live || time);
+            if (live) stream = new LiveInput(desktop);
+            using var revoke = stop.Token.Register(() =>
+            {
+                try { stream?.Dispose(); } catch { /* OS denied release. Socket still closes. */ }
+            });
             var challenge = RandomNumberGenerator.GetInt32(1000000).ToString("D6");
             using (var prompt = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
             {
@@ -59,13 +69,13 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
             if (!Safe) return;
             var since = clock.GetTimestamp();
             var startedUtc = clock.GetUtcNow();
-            stop.CancelAfter(TimeSpan.FromMinutes(15));
+            if (Seconds != 0) stop.CancelAfter(TimeSpan.FromSeconds(Seconds));
             connected?.Invoke(label);
             if (!Safe) return;
-            await Send(socket, new object[] { 1, "online", desktop.Platform, Wire.Capabilities, 900 }, stop.Token);
-            var input = new Bucket(40, 50, clock);
+            await Send(socket, new object[] { 1, "online", desktop.Platform, live ? Wire.LiveCapabilities : Wire.Capabilities, Seconds }, stop.Token);
+            var input = new Bucket(40, live ? 90 : 50, clock);
             var launch = new Bucket(1, 0.1, clock);
-            var typing = new Bucket(2, 2, clock);
+            var typing = new Bucket(live ? 18 : 2, live ? 32 : 2, clock);
             var media = new Bucket(5, 5, clock);
             // Reuse one receive deadline for this socket. Never extend the absolute session limit.
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
@@ -73,12 +83,14 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
             {
                 var last = clock.GetTimestamp();
                 var lastUtc = clock.GetUtcNow();
-                idle.CancelAfter(TimeSpan.FromSeconds(20));
+                int timeout = stream?.Dragging == true ? 3 : 20;
+                idle.CancelAfter(TimeSpan.FromSeconds(timeout));
                 var bytes = await ReadFrame(socket, buffer, idle.Token);
-                if (!Safe || !Within(since, startedUtc, 900) || !Within(last, lastUtc, 20) || !input.Take()) return;
+                if (!Safe || (Seconds != 0 && !Within(since, startedUtc, Seconds)) || !Within(last, lastUtc, timeout) || !input.Take()) return;
                 var cmd = Wire.ReadCommand(bytes, seq);
-                int seconds = 900 - (int)clock.GetElapsedTime(since).TotalSeconds;
-                if (seconds <= 0 || cmd.Op == "bye") return;
+                int seconds = Seconds == 0 ? 0 : Seconds - (int)clock.GetElapsedTime(since).TotalSeconds;
+                if ((Seconds != 0 && seconds <= 0) || cmd.Op == "bye") return;
+                if (!live && cmd.Op is "key" or "drag") return;
                 if (cmd.Op == "status")
                 {
                     await Send(socket, new object[] { 1, "status", seconds }, stop.Token);
@@ -86,19 +98,32 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                 }
                 if (!(cmd.Op switch
                     {
-                        "launch" => launch.Take(), "text" => typing.Take(), "media" => media.Take(), _ => true
+                        "launch" => launch.Take(), "text" or "key" => typing.Take(), "media" => media.Take(), _ => true
                     }))
                 {
+                    if (cmd.Op is "key" || (live && cmd.Op == "text")) return;
                     await Send(socket, new object[] { 1, "slow" }, stop.Token);
                     continue;
                 }
                 stop.Token.ThrowIfCancellationRequested();
-                desktop.Apply(cmd);
+                if (stream == null) desktop.Apply(cmd);
+                else
+                {
+                    if (!stream.TryApply(cmd))
+                    {
+                        await Send(socket, new object[] { 1, "focus", seq }, stop.Token);
+                        continue;
+                    }
+                    if (cmd.Op is "key" or "text" or "drag" or "click")
+                        await Send(socket, new object[] { 1, "ack", seq }, stop.Token);
+                }
             }
         }
         catch (Exception) { /* Fail closed. Never record frames or tickets. */ }
         finally
         {
+            try { stream?.Dispose(); }
+            catch { /* A failed OS release must not prevent socket teardown. */ }
             try { socket.Abort(); }
             finally { if (mine) done.TrySetResult(); }
         }
@@ -188,8 +213,10 @@ public static class Server
             {
                 if (!ctx.WebSockets.IsWebSocketRequest || origin.Count != 1 || !session.TryOpen())
                 { res.StatusCode = 403; return; }
-                using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
-                await session.Run(socket, ctx.RequestAborted);
+                bool time = ctx.WebSockets.WebSocketRequestedProtocols.Contains("ur.time1");
+                bool live = req.Headers["X-UR-Input"].ToString() == "live1";
+                using var socket = await ctx.WebSockets.AcceptWebSocketAsync(time ? "ur.time1" : null);
+                await session.Run(socket, ctx.RequestAborted, live, time);
                 return;
             }
             var file = req.Path.Value == "/" ? "index.html" : req.Path.Value![1..];

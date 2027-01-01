@@ -10,6 +10,7 @@ namespace UniversalRemote;
 // Uses only an in-memory loopback identity and a recording adapter.
 public sealed class Smoke : IDesktop
 {
+    public bool Focus(bool capture) => true;
     public string Platform => "Fixture";
     readonly List<Command> events = [];
     public void Apply(Command command) => events.Add(command);
@@ -108,7 +109,7 @@ public sealed class Smoke : IDesktop
         var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
         var desktop = new Smoke();
         var consent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var session = new Session(desktop, (_, _, ct) => consent.Task.WaitAsync(ct), TimeProvider.System, timeout.Token);
+        var session = new Session(desktop, (_, _, ct) => consent.Task.WaitAsync(ct), TimeProvider.System, timeout.Token, duration: 1800);
         await using var app = Server.Build(binding, id.Certificate, session);
         await app.StartAsync(timeout.Token);
         string origin = app.Urls.Single();
@@ -148,6 +149,7 @@ public sealed class Smoke : IDesktop
         // Matching pin completes full handshake and action flow.
         using var ws = new ClientWebSocket();
         ws.Options.Proxy = null;
+        ws.Options.SetRequestHeader("X-UR-Input", "live1");
         ws.Options.SetRequestHeader("Origin", origin);
         ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) =>
             MatchesPin(c, id.SpkiPinBase64Url, id.CertPinBase64Url);
@@ -167,13 +169,31 @@ public sealed class Smoke : IDesktop
         consent.SetResult(true);
         var approved = await Expect("approved");
         await Send(1, "ready", approved[2].GetString()!);
-        await Expect("online");
-        await Send(1, 1, "click");
-        await Send(1, 2, "status");
-        await Expect("status");
-        await Send(1, 3, "bye");
+        var online = await Expect("online");
+        if (online[4].GetInt32() != 1800 || online[3][4].GetString() != "live1") throw new Exception("Negotiation");
+        async Task Ack(int sequence, string kind = "ack")
+        {
+            if ((await Expect(kind))[2].GetInt32() != sequence) throw new Exception("Out of order");
+        }
+        await Send(1, 1, "key", "backspace");
+        await Ack(1, "focus");
+        await Send(1, 2, "key", "arm");
+        await Ack(2);
+        await Send(1, 3, "text", "test 🦉");
+        await Send(1, 4, "key", "backspace");
+        await Ack(3);
+        await Ack(4);
+        await Send(1, 5, "click");
+        await Ack(5);
+        await Send(1, 6, "key", "enter");
+        await Ack(6, "focus");
+        await Send(1, 7, "drag", "down");
+        await Ack(7);
+        await Send(1, 8, "move", 4, -2);
+        await Send(1, 9, "bye");
         await session.Ended.WaitAsync(TimeSpan.FromSeconds(4));
-        if (desktop.events.Count != 1) throw new Exception("Pinned action count");
+        if (!desktop.events.Select(e => e.Op).SequenceEqual(new[] { "text", "key", "click", "drag", "move", "drag" }) ||
+            desktop.events[^1].Value != "up") throw new Exception("Order or release");
         await app.StopAsync(TimeSpan.FromSeconds(4));
         Console.WriteLine("PASS v2 QR pinned TLS rejects wrong pin and completes valid pinned session.");
         return 0;

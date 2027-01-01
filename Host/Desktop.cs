@@ -50,6 +50,53 @@ public sealed class NativeDesktop : IDesktop
         return [down, up];
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct FocusInfo
+    {
+        public int Size, Flags;
+        public nint Active, Focus, Capture, Menu, Move, Caret;
+        public int Left, Top, Right, Bottom;
+    }
+    [DllImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    static extern bool GetGUIThreadInfo(uint thread, ref FocusInfo info);
+
+    (nint Window, nint Control) target;
+    public bool Focus(bool capture)
+    {
+        if (OperatingSystem.IsMacOS()) return MacEvent(capture ? -3 : -4, 0, 0, "") == 1;
+        var info = new FocusInfo { Size = Marshal.SizeOf<FocusInfo>() };
+        if (!GetGUIThreadInfo(0, ref info) || info.Active == 0 || info.Focus == 0 || info.Menu != 0)
+            return false;
+        if (capture) target = (info.Active, info.Focus);
+        return target == (info.Active, info.Focus);
+    }
+
+    public void ForgetFocus()
+    {
+        target = default;
+        if (OperatingSystem.IsMacOS()) MacEvent(-5, 0, 0, "");
+    }
+
+    // Chords are atomic. No standalone modifier-down command exists on the wire.
+    static Input[] Chord(string key)
+    {
+        int vk = key switch
+        {
+            "backspace" => 8, "tab" or "shiftTab" => 9, "enter" => 13,
+            "previous" => 33, "next" => 34, "left" or "shiftLeft" => 37,
+            "up" or "shiftUp" => 38, "right" or "shiftRight" => 39, "down" or "shiftDown" => 40,
+            "copy" => 67, "paste" => 86, "undo" => 90, _ => throw new InvalidDataException()
+        };
+        var pair = Keys((ushort)vk, false);
+        if (vk is < 33 or > 40) { pair[0].KeyFlags = 0; pair[1].KeyFlags = 2; }
+        int modifier = vk >= 65 ? 17 : key.StartsWith("shift", StringComparison.Ordinal) ? 16 : 0;
+        if (modifier == 0) return pair;
+        var down = new Input { Type = 1, VirtualKey = (ushort)modifier };
+        var up = down;
+        up.KeyFlags = 2;
+        return [down, pair[0], pair[1], up];
+    }
+
     public void Apply(Command cmd)
     {
         if (cmd is { Op: "launch", Value: "calculator" })
@@ -65,7 +112,7 @@ public sealed class NativeDesktop : IDesktop
         {
             int kind = cmd.Op switch
             {
-                "move" => 1, "scroll" => 2, "click" => 3, "text" => 4, "media" => 5,
+                "move" => 1, "scroll" => 2, "click" => 3, "text" => 4, "media" => 5, "key" => 6, "drag" => 7,
                 _ => throw new InvalidOperationException()
             };
             if (MacEvent(kind, cmd.X, cmd.Y, cmd.Value) != 1) throw new InvalidOperationException();
@@ -82,6 +129,8 @@ public sealed class NativeDesktop : IDesktop
             "move" => [new() { X = cmd.X, Y = cmd.Y, MouseFlags = 1 }],
             "scroll" => [new() { Data = cmd.X * 120, MouseFlags = 0x800 }],
             "click" => [new() { MouseFlags = 2 }, new() { MouseFlags = 4 }],
+            "drag" => [new() { MouseFlags = cmd.Value == "down" ? 2 : 4 }],
+            "key" => Chord(cmd.Value),
             "text" => cmd.Value.SelectMany(c => Keys(c, true)).ToArray(),
             "media" => Keys(cmd.Value switch
             {
@@ -93,7 +142,12 @@ public sealed class NativeDesktop : IDesktop
         uint count = send(events);
         if (count == events.Length) return;
         // A partial down/up batch must never repeat the down or send the remainder.
-        if (count < events.Length && (count & 1) != 0) send([events[count]]);
+        if (cmd.Op == "key" && events.Length == 4 && count is > 0 and < 4)
+        {
+            if (count == 2) send([events[2]]);
+            send([events[3]]);
+        }
+        else if (count < events.Length && (count & 1) != 0) send([events[count]]);
         throw new InvalidOperationException();
     }
 }

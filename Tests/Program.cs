@@ -157,6 +157,41 @@ for (int tick = 0; tick < 900; tick++)
 }
 Assert(true, "36,000 accepted and 900 rejected in 15 simulated minutes");
 
+foreach (int limit in new[] { 0, 900, 1800, 3600 })
+{
+    Assert(Session.Duration(limit, true) == limit, "negotiated duration");
+    Assert(Session.Duration(limit, false) == 900, "legacy ceiling");
+}
+Reject(() => Session.Duration(999, true), "unsupported duration");
+var target = new TestTarget();
+using (var activeInput = new LiveInput(target))
+{
+    Assert(activeInput.TryApply(new("key", Value: "arm")), "keyboard armed");
+    target.Selected = false;
+    Assert(!activeInput.TryApply(new("key", Value: "backspace")), "focus change");
+    target.Selected = true;
+    Assert(!activeInput.TryApply(new("text", Value: "synthetic")), "no replay after focus returns");
+    Assert(target.History.Count == 0, "no unapproved edits");
+    activeInput.TryApply(new("drag", Value: "down"));
+    Reject(() => activeInput.TryApply(new("drag", Value: "down")), "duplicate drag");
+}
+Assert(target.History.Select(c => c.Value).SequenceEqual(new[] { "down", "up" }), "cancel releases drag once");
+foreach (var chord in new[] { "copy", "paste", "undo", "shiftTab", "shiftLeft" })
+{
+    var emitted = new List<NativeDesktop.Input>();
+    Reject(() => NativeDesktop.SendPairs(new("key", Value: chord), inputs =>
+    {
+        int n = Math.Min(2, inputs.Length);
+        emitted.AddRange(inputs.Take(n));
+        return (uint)n;
+    }), "partial chord stops");
+    Assert(emitted.Count == 4 && emitted[0].VirtualKey == emitted[3].VirtualKey &&
+        emitted[1].VirtualKey == emitted[2].VirtualKey && emitted.Skip(2).All(e => (e.KeyFlags & 2) != 0),
+        "release in reverse order");
+}
+foreach (var invalid in new[] { "[1,1,\"key\",\"shell\"]", "[1,1,\"drag\",\"hold\"]" })
+    Reject(() => Wire.ReadCommand(Encoding.UTF8.GetBytes(invalid), 1), "reject arbitrary input");
+
 Console.WriteLine($"PASS {count} protocol, address, session, identity, persistence, QR and rate checks");
 await Smoke.Run(approve: false);
 await Smoke.Run(revoke: true);
@@ -175,4 +210,13 @@ sealed class NullDesktop : IDesktop
 {
     public string Platform => "Windows";
     public void Apply(Command command) => throw new InvalidOperationException();
+}
+
+sealed class TestTarget : IDesktop
+{
+    public string Platform => "Fixture";
+    public bool Selected = true;
+    public List<Command> History = [];
+    public bool Focus(bool capture) => Selected;
+    public void Apply(Command command) => History.Add(command);
 }

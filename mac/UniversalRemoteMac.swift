@@ -32,10 +32,43 @@ private final class ConsoleState: @unchecked Sendable {
     }
 }
 
+// Access only the focused element reference. Never read its value or clipboard.
+private var target: CFTypeRef?
+private var dragging = false
+
+private func checkFocus(_ capture: Bool) -> Int32 {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 0.25)
+    var element: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString,
+                                        &element) == .success, let element = element else { return 0 }
+    if capture { target = element }
+    guard let expected = target else { return 0 }
+    return CFEqual(element, expected) ? 1 : 0
+}
+
+private func sendKey(_ key: String) -> Int32 {
+    let codes: [String: CGKeyCode] = [
+        "backspace": 51, "tab": 48, "shiftTab": 48, "enter": 36, "previous": 116, "next": 121,
+        "left": 123, "shiftLeft": 123, "right": 124, "shiftRight": 124, "up": 126, "shiftUp": 126,
+        "down": 125, "shiftDown": 125, "copy": 8, "paste": 9, "undo": 6
+    ]
+    guard let code = codes[key],
+          let press = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+          let release = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return 0 }
+    press.flags = key.hasPrefix("shift") ? .maskShift :
+        (["copy", "paste", "undo"].contains(key) ? .maskCommand : [])
+    release.flags = []
+    press.post(tap: .cghidEventTap)
+    release.post(tap: .cghidEventTap)
+    return 1
+}
+
 // Called serially by the host. No permission requests or shell commands.
 @_cdecl("remoteEvent")
 public func remoteEvent(_ kind: Int32, _ x: Int32, _ y: Int32,
                        _ value: UnsafePointer<CChar>) -> Int32 {
+    if kind == -5 { target = nil; dragging = false; return 1 }
     if kind == 0 { return 1 } // load check only
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { return 0 }
     if kind == -1 { return 1 }
@@ -48,12 +81,21 @@ public func remoteEvent(_ kind: Int32, _ x: Int32, _ y: Int32,
             return true
         }
         switch kind {
-        case 1, 3:
+        case -3, -4: return checkFocus(kind == -3)
+        case 6: return sendKey(text)
+        case 1, 3, 7:
             guard var point = CGEvent(source: nil)?.location else { return 0 }
+            if kind == 7 {
+                let down = text == "down"
+                guard send(CGEvent(mouseEventSource: nil, mouseType: down ? .leftMouseDown : .leftMouseUp,
+                        mouseCursorPosition: point, mouseButton: .left)) else { return 0 }
+                dragging = down
+                return 1
+            }
             if kind == 1 {
                 point.x += CGFloat(x)
                 point.y += CGFloat(y)
-                return send(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                return send(CGEvent(mouseEventSource: nil, mouseType: dragging ? .leftMouseDragged : .mouseMoved,
                     mouseCursorPosition: point, mouseButton: .left)) ? 1 : 0
             }
             guard let press = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
