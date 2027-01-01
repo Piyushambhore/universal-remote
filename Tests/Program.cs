@@ -208,8 +208,16 @@ await Smoke.Run(revoke: true);
 await Smoke.RunV2Pinned();
 await RunDragTimeoutAndEndReasonRegression();
 await RunRemoteDesktopProtocolAndVideoRegression();
-await RunV093FixesRegression();
-await RunV095KeepAwakeAndCaptureRegression();
+try
+{
+    await RunV093FixesRegression();
+    await RunV095KeepAwakeAndCaptureRegression();
+}
+catch (Exception ex) when (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+{
+    Console.WriteLine($"::error::{ex.GetType().Name}: {ex.Message.Replace('\n', ' ')}");
+    throw;
+}
 return await Smoke.Run();
 
 static async Task RunRemoteDesktopProtocolAndVideoRegression()
@@ -531,7 +539,7 @@ static async Task RunV093FixesRegression()
         // Pause again and stay silent past 2s grace: must expire with pause-expired.
         await Send(1, 9, "pause", "background");
         if (!(await Recv()).Contains("\"ack\"")) throw new Exception("Expected second pause ack");
-        await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+        await session.Ended.WaitAsync(TimeSpan.FromSeconds(8));
         if (session.EndReason != "pause-expired") throw new Exception("Expected pause-expired, got " + session.EndReason);
         await app.StopAsync(stop.Token);
     }

@@ -464,7 +464,7 @@ public sealed class VideoSession(
             {
                 try
                 {
-                    using var closeT = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+                    using var closeT = new CancellationTokenSource(TimeSpan.FromSeconds(1));
                     await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, closeT.Token);
                 }
                 catch { }
