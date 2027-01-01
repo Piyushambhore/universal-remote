@@ -193,6 +193,16 @@ foreach (var invalid in new[] { "[1,1,\"key\",\"shell\"]", "[1,1,\"drag\",\"hold
     Reject(() => Wire.ReadCommand(Encoding.UTF8.GetBytes(invalid), 1), "reject arbitrary input");
 
 Console.WriteLine($"PASS {count} protocol, address, session, identity, persistence, QR and rate checks");
+// Minimize policy matrix: must fail closed unless opt-in + approved session + visible tray indicator.
+if (!MinimizePolicy.ShouldCancelOnMinimize(optIn: false, hasApprovedSession: true, trayIndicatorVisible: true))
+    throw new Exception("Minimize without opt-in must cancel");
+if (!MinimizePolicy.ShouldCancelOnMinimize(optIn: true, hasApprovedSession: false, trayIndicatorVisible: true))
+    throw new Exception("Minimize before approval must cancel");
+if (!MinimizePolicy.ShouldCancelOnMinimize(optIn: true, hasApprovedSession: true, trayIndicatorVisible: false))
+    throw new Exception("Minimize without visible tray indicator must fail closed");
+if (MinimizePolicy.ShouldCancelOnMinimize(optIn: true, hasApprovedSession: true, trayIndicatorVisible: true))
+    throw new Exception("Minimize with opt-in + approved session + visible tray must keep active");
+Console.WriteLine("PASS minimize opt-in fail-closed policy matrix.");
 await Smoke.Run(approve: false);
 await Smoke.Run(revoke: true);
 await Smoke.RunV2Pinned();

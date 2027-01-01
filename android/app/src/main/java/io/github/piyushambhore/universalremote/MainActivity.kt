@@ -84,6 +84,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -1039,19 +1043,43 @@ private fun LiveDesktopScreen(
     onLive: (String, String) -> Boolean,
     onToggleOrientation: () -> Unit
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val window = (context as? ComponentActivity)?.window
+
+    // True immersive system bars while viewing Live Desktop; restore cleanly on exit.
+    DisposableEffect(window, view) {
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     var zoom by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
+    var fillMode by remember { mutableStateOf(false) }
+    var controls by remember { mutableStateOf(OverlayControlsState(visible = true)) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var showKeyboard by remember { mutableStateOf(false) }
+
+    LaunchedEffect(viewSize, videoState.width, videoState.height, fillMode, zoom) {
+        val (maxX, maxY) = CoordinateMapper.maxPan(
+            viewSize.width.toFloat(), viewSize.height.toFloat(),
+            videoState.width, videoState.height, zoom, fillMode
+        )
+        panX = panX.coerceIn(-maxX, maxX)
+        panY = panY.coerceIn(-maxY, maxY)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .safeDrawingPadding()
             .onSizeChanged { viewSize = it }
-            .pointerInput(videoState.width, videoState.height) {
+            .pointerInput(videoState.width, videoState.height, fillMode) {
                 awaitEachGesture {
                     val first = awaitFirstDown()
                     first.consume()
@@ -1070,8 +1098,10 @@ private fun LiveDesktopScreen(
                                 val zChange = event.calculateZoom()
                                 val pan = event.calculatePan()
                                 val nextZoom = (zoom * zChange).coerceIn(1f, 4f)
-                                val maxX = ((viewSize.width * (nextZoom - 1f)) / 2f).coerceAtLeast(0f)
-                                val maxY = ((viewSize.height * (nextZoom - 1f)) / 2f).coerceAtLeast(0f)
+                                val (maxX, maxY) = CoordinateMapper.maxPan(
+                                    viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                    videoState.width, videoState.height, nextZoom, fillMode
+                                )
                                 zoom = nextZoom
                                 panX = (panX + pan.x).coerceIn(-maxX, maxX)
                                 panY = (panY + pan.y).coerceIn(-maxY, maxY)
@@ -1084,39 +1114,45 @@ private fun LiveDesktopScreen(
                                     val mapped = CoordinateMapper.mapTouchToNormalized(
                                         startPos.x, startPos.y,
                                         viewSize.width.toFloat(), viewSize.height.toFloat(),
-                                        videoState.width, videoState.height, zoom, panX, panY
+                                        videoState.width, videoState.height, zoom, panX, panY, fillMode
                                     )
                                     if (mapped != null && elapsed >= 350L) {
                                         dragging = onDragStartAt(mapped.first, mapped.second)
                                     }
                                 }
                                 if (moved) {
-                                    val mapped = CoordinateMapper.mapTouchToNormalized(
-                                        lead.position.x, lead.position.y,
+                                    val (maxX, maxY) = CoordinateMapper.maxPan(
                                         viewSize.width.toFloat(), viewSize.height.toFloat(),
-                                        videoState.width, videoState.height, zoom, panX, panY
+                                        videoState.width, videoState.height, zoom, fillMode
                                     )
-                                    if (mapped != null) {
-                                        if (dragging) onAbsMove(mapped.first, mapped.second)
-                                        else if (zoom > 1.01f) {
-                                            val delta = lead.position - lead.previousPosition
-                                            val maxX = ((viewSize.width * (zoom - 1f)) / 2f).coerceAtLeast(0f)
-                                            val maxY = ((viewSize.height * (zoom - 1f)) / 2f).coerceAtLeast(0f)
-                                            panX = (panX + delta.x).coerceIn(-maxX, maxX)
-                                            panY = (panY + delta.y).coerceIn(-maxY, maxY)
-                                        } else onAbsMove(mapped.first, mapped.second)
+                                    val canPan = maxX > 1f || maxY > 1f
+                                    if (dragging) {
+                                        CoordinateMapper.mapTouchToNormalized(
+                                            lead.position.x, lead.position.y,
+                                            viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                            videoState.width, videoState.height, zoom, panX, panY, fillMode
+                                        )?.let { onAbsMove(it.first, it.second) }
+                                    } else if (canPan) {
+                                        val delta = lead.position - lead.previousPosition
+                                        panX = (panX + delta.x).coerceIn(-maxX, maxX)
+                                        panY = (panY + delta.y).coerceIn(-maxY, maxY)
+                                    } else {
+                                        CoordinateMapper.mapTouchToNormalized(
+                                            lead.position.x, lead.position.y,
+                                            viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                            videoState.width, videoState.height, zoom, panX, panY, fillMode
+                                        )?.let { onAbsMove(it.first, it.second) }
                                     }
                                 }
                             }
                             event.changes.forEach { it.consume() }
                             if (pressed.isEmpty()) {
                                 if (!moved && !pinched) {
-                                    val mapped = CoordinateMapper.mapTouchToNormalized(
+                                    CoordinateMapper.mapTouchToNormalized(
                                         startPos.x, startPos.y,
                                         viewSize.width.toFloat(), viewSize.height.toFloat(),
-                                        videoState.width, videoState.height, zoom, panX, panY
-                                    )
-                                    if (mapped != null) onTapAt(mapped.first, mapped.second)
+                                        videoState.width, videoState.height, zoom, panX, panY, fillMode
+                                    )?.let { onTapAt(it.first, it.second) }
                                 }
                                 break
                             }
@@ -1133,7 +1169,7 @@ private fun LiveDesktopScreen(
             Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = "Live Windows desktop",
-                contentScale = ContentScale.Fit,
+                contentScale = if (fillMode) ContentScale.Crop else ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -1163,104 +1199,165 @@ private fun LiveDesktopScreen(
             }
         }
 
-        // Top floating translucent status pill ("Windows · Live")
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 12.dp)
-                .clip(CircleShape)
-                .background(FloatingGlass)
-                .border(1.dp, FloatingBorder, CircleShape)
-                .clickable(role = Role.Button, onClick = onBackToHub)
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(if (videoState.streaming) LiveGreen else VerifyAmber))
-            Text(
-                text = if (videoState.streaming) "${state.platform} · Live" else "${state.platform} · Connecting",
-                color = TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
-            )
-        }
-
-        // Top-right landscape/portrait toggle
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 12.dp)
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(FloatingGlass)
-                .border(1.dp, FloatingBorder, CircleShape)
-                .clickable(role = Role.Button, onClick = onToggleOrientation)
-                .semantics { contentDescription = "Rotate screen" },
-            contentAlignment = Alignment.Center
-        ) {
-            FitIcon(TextPrimary, 18.dp)
-        }
-
-        // Optional compact keyboard drawer above the floating toolbar
-        if (showKeyboard) {
-            Column(
+        // Hidden-controls minimal handle (non-blocking, safe-area aware, quick restore & disconnect).
+        if (!controls.visible) {
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 84.dp)
-                    .fillMaxWidth()
-                    .heightIn(max = 220.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(FloatingGlass)
-                    .border(1.dp, FloatingBorder, RoundedCornerShape(20.dp))
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .align(Alignment.TopEnd)
+                    .safeDrawingPadding()
+                    .padding(top = 6.dp, end = 8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x991A1E26))
+                    .border(1.dp, Color(0x38FFFFFF), CircleShape)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                KeyboardPanel(state, onLive)
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) { controls = controls.show() }
+                        .padding(horizontal = 10.dp)
+                        .semantics { contentDescription = "Show desktop controls" },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (videoState.streaming) LiveGreen else VerifyAmber))
+                    Text("Controls", color = Color(0xE6FFFFFF), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCCB8382F))
+                        .clickable(role = Role.Button, onClick = onDisconnect)
+                        .semantics { contentDescription = "Quick disconnect" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("×", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
-        // Bottom floating translucent pill toolbar (matches reference Live Desktop pill)
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 16.dp)
-                .clip(CircleShape)
-                .background(FloatingGlass)
-                .border(1.dp, FloatingBorder, CircleShape)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            ToolbarIconButton("Toggle keyboard", active = showKeyboard) {
-                showKeyboard = !showKeyboard
+        // Full floating overlays (hidden completely when user taps Hide Controls).
+        if (controls.visible) {
+            // Top floating translucent status pill ("Windows · Live")
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .safeDrawingPadding()
+                    .padding(top = 10.dp)
+                    .clip(CircleShape)
+                    .background(FloatingGlass)
+                    .border(1.dp, FloatingBorder, CircleShape)
+                    .clickable(role = Role.Button, onClick = onBackToHub)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(if (videoState.streaming) LiveGreen else VerifyAmber))
+                Text(
+                    text = if (videoState.streaming) "${state.platform} · Live" else "${state.platform} · Connecting",
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = if (fillMode) "Fill" else "Fit",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
             }
-            ToolbarIconButton("Switch to trackpad cursor", active = !showKeyboard, tintActive = ActiveBlue) {
-                onOpenTrackpad()
-            }
-            ToolbarIconButton("Fit screen", active = false) {
-                zoom = 1f; panX = 0f; panY = 0f
-            }
-            ToolbarIconButton("Zoom in", active = zoom > 1.05f) {
-                zoom = when {
-                    zoom < 1.4f -> 1.5f
-                    zoom < 1.9f -> 2f
-                    zoom < 2.9f -> 3f
-                    else -> 1f
-                }
-                if (zoom <= 1.01f) { panX = 0f; panY = 0f }
-            }
-            Box(Modifier.width(1.dp).height(26.dp).background(FloatingBorder))
+
+            // Top-right landscape/portrait toggle
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .align(Alignment.TopEnd)
+                    .safeDrawingPadding()
+                    .padding(top = 6.dp, end = 12.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(DangerRed)
-                    .clickable(role = Role.Button, onClick = onDisconnect)
-                    .semantics { contentDescription = "Disconnect from desktop" },
+                    .background(FloatingGlass)
+                    .border(1.dp, FloatingBorder, CircleShape)
+                    .clickable(role = Role.Button, onClick = onToggleOrientation)
+                    .semantics { contentDescription = "Rotate screen" },
                 contentAlignment = Alignment.Center
             ) {
-                HangupIcon(Color.White, 20.dp)
+                RotateIcon(TextPrimary, 18.dp)
+            }
+
+            // Optional compact keyboard drawer above the floating toolbar
+            if (showKeyboard) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .safeDrawingPadding()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 84.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(FloatingGlass)
+                        .border(1.dp, FloatingBorder, RoundedCornerShape(20.dp))
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    KeyboardPanel(state, onLive)
+                }
+            }
+
+            // Bottom floating translucent pill toolbar
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .safeDrawingPadding()
+                    .padding(bottom = 14.dp)
+                    .clip(CircleShape)
+                    .background(FloatingGlass)
+                    .border(1.dp, FloatingBorder, CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ToolbarIconButton("Toggle keyboard", active = showKeyboard) {
+                    showKeyboard = !showKeyboard
+                }
+                ToolbarIconButton("Switch to trackpad cursor", active = !showKeyboard, tintActive = ActiveBlue) {
+                    onOpenTrackpad()
+                }
+                ToolbarIconButton(
+                    if (fillMode) "Switch to Fit view" else "Switch to Fill view",
+                    active = fillMode
+                ) {
+                    fillMode = !fillMode
+                    zoom = 1f; panX = 0f; panY = 0f
+                }
+                ToolbarIconButton("Zoom in", active = zoom > 1.05f) {
+                    zoom = when {
+                        zoom < 1.4f -> 1.5f
+                        zoom < 1.9f -> 2f
+                        zoom < 2.9f -> 3f
+                        else -> 1f
+                    }
+                    if (zoom <= 1.01f) { panX = 0f; panY = 0f }
+                }
+                ToolbarIconButton("Hide controls", active = false) {
+                    showKeyboard = false
+                    controls = controls.hide()
+                }
+                Box(Modifier.width(1.dp).height(26.dp).background(FloatingBorder))
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(DangerRed)
+                        .clickable(role = Role.Button, onClick = onDisconnect)
+                        .semantics { contentDescription = "Disconnect from desktop" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    HangupIcon(Color.White, 20.dp)
+                }
             }
         }
     }
@@ -1298,7 +1395,7 @@ private fun SettingsSheet(
         }
         CleanField(deviceLabel, onDeviceLabelChange, "Phone display name")
         Text(
-            "Version 0.9.1 · Private Wi-Fi · Pinned TLS. Each session requires fresh QR scan and 6-digit approval on the unlocked PC.",
+            "Version 0.9.2 · Private Wi-Fi · Pinned TLS. Each session requires fresh QR scan and 6-digit approval on the unlocked PC.",
             color = TextTertiary,
             fontSize = 12.sp,
             lineHeight = 17.sp
@@ -1407,7 +1504,8 @@ private fun ToolbarIconButton(a11y: String, active: Boolean, tintActive: Color =
         when (a11y) {
             "Toggle keyboard" -> KeyboardIcon(Color.White, 20.dp)
             "Switch to trackpad cursor" -> CursorIcon(Color.White, 20.dp)
-            "Fit screen" -> FitIcon(Color.White, 19.dp)
+            "Switch to Fit view", "Switch to Fill view" -> FitIcon(Color.White, 19.dp)
+            "Hide controls" -> EyeOffIcon(Color.White, 19.dp)
             else -> ZoomIcon(Color.White, 19.dp)
         }
     }
@@ -1586,6 +1684,30 @@ private fun CursorIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
             close()
         }
         drawPath(path, color)
+    }
+}
+
+@Composable
+private fun RotateIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.095f; val w = this.size.width; val h = this.size.height
+        drawArc(color, -60f, 260f, false, Offset(w * 0.16f, h * 0.16f), Size(w * 0.68f, h * 0.68f), style = Stroke(sw, cap = StrokeCap.Round))
+        drawLine(color, Offset(w * 0.68f, h * 0.12f), Offset(w * 0.72f, h * 0.30f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.68f, h * 0.12f), Offset(w * 0.50f, h * 0.18f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun EyeOffIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.095f; val w = this.size.width; val h = this.size.height
+        val top = Path().apply {
+            moveTo(w * 0.12f, h * 0.50f)
+            quadraticTo(w * 0.50f, h * 0.16f, w * 0.88f, h * 0.50f)
+            quadraticTo(w * 0.50f, h * 0.84f, w * 0.12f, h * 0.50f)
+        }
+        drawPath(top, color, style = Stroke(sw, join = StrokeJoin.Round))
+        drawLine(color, Offset(w * 0.18f, h * 0.18f), Offset(w * 0.82f, h * 0.82f), sw * 1.1f, StrokeCap.Round)
     }
 }
 

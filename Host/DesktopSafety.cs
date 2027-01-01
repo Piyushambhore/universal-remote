@@ -4,6 +4,14 @@ using Microsoft.Win32;
 
 namespace UniversalRemote;
 
+// Pure fail-closed policy: minimizing ends the session unless the owner explicitly
+// opted in, the session is already approved, AND a visible tray indicator is active.
+public static class MinimizePolicy
+{
+    public static bool ShouldCancelOnMinimize(bool optIn, bool hasApprovedSession, bool trayIndicatorVisible) =>
+        !(optIn && hasApprovedSession && trayIndicatorVisible);
+}
+
 // Fail closed if the UI thread stops responding or the system clock jumps.
 public sealed class OwnerPulse(TimeProvider clock)
 {

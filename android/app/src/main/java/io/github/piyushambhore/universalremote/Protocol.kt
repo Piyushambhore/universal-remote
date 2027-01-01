@@ -338,9 +338,34 @@ object VideoProtocol {
 
 object CoordinateMapper {
     /**
+     * Computes maximum pan offsets (half the overflow beyond the viewport) for Fit or Fill
+     * scaling with zoom, so panning reaches every pixel without exposing empty borders.
+     */
+    fun maxPan(
+        viewW: Float,
+        viewH: Float,
+        frameW: Int,
+        frameH: Int,
+        zoom: Float = 1f,
+        fillMode: Boolean = false
+    ): Pair<Float, Float> {
+        if (viewW <= 0f || viewH <= 0f || frameW <= 0 || frameH <= 0 || zoom <= 0f) return 0f to 0f
+        val baseScale = if (fillMode) {
+            maxOf(viewW / frameW.toFloat(), viewH / frameH.toFloat())
+        } else {
+            minOf(viewW / frameW.toFloat(), viewH / frameH.toFloat())
+        }
+        val renderedW = frameW * baseScale * zoom
+        val renderedH = frameH * baseScale * zoom
+        val maxX = ((renderedW - viewW) / 2f).coerceAtLeast(0f)
+        val maxY = ((renderedH - viewH) / 2f).coerceAtLeast(0f)
+        return maxX to maxY
+    }
+
+    /**
      * Maps a touch point in the view coordinate system onto normalized [0..10000]
-     * coordinates on the fit-center desktop image, accounting for zoom and pan.
-     * Returns null if the touch lands in a letterbox margin outside the image.
+     * coordinates on the streamed desktop image, accounting for Fit/Fill mode,
+     * zoom, and pan. Returns null if the touch lands in a letterbox margin.
      */
     fun mapTouchToNormalized(
         touchX: Float,
@@ -351,17 +376,20 @@ object CoordinateMapper {
         frameH: Int,
         zoom: Float = 1f,
         panX: Float = 0f,
-        panY: Float = 0f
+        panY: Float = 0f,
+        fillMode: Boolean = false
     ): Pair<Int, Int>? {
         if (viewW <= 0f || viewH <= 0f || frameW <= 0 || frameH <= 0 || zoom <= 0f) return null
-        // Undo centered zoom & pan transform to recover unscaled view coordinate.
         val cx = viewW / 2f
         val cy = viewH / 2f
         val unscaledX = ((touchX - cx - panX) / zoom) + cx
         val unscaledY = ((touchY - cy - panY) / zoom) + cy
 
-        // Fit-center image rectangle inside (viewW, viewH).
-        val scale = minOf(viewW / frameW.toFloat(), viewH / frameH.toFloat())
+        val scale = if (fillMode) {
+            maxOf(viewW / frameW.toFloat(), viewH / frameH.toFloat())
+        } else {
+            minOf(viewW / frameW.toFloat(), viewH / frameH.toFloat())
+        }
         val drawW = frameW * scale
         val drawH = frameH * scale
         val left = (viewW - drawW) / 2f
@@ -374,4 +402,10 @@ object CoordinateMapper {
         val ny = (v * WireProtocol.NORM_MAX).toInt().coerceIn(0, WireProtocol.NORM_MAX)
         return nx to ny
     }
+}
+
+data class OverlayControlsState(val visible: Boolean = true) {
+    fun hide() = copy(visible = false)
+    fun show() = copy(visible = true)
+    fun toggle() = copy(visible = !visible)
 }

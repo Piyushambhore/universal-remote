@@ -96,6 +96,15 @@ public sealed class HostWindow : Window
         IsChecked = false, FontSize = 13.5, FontWeight = FontWeight.SemiBold,
         Foreground = Ink("#F3F5F8")
     };
+    readonly CheckBox keepRunningMinimized = new()
+    {
+        Content = "Keep session active when minimized (shows system tray indicator)",
+        IsChecked = false, FontSize = 12.5,
+        Foreground = Ink("#D5DCE8")
+    };
+    TrayIcon? activeTray;
+    bool activeTrayVisible;
+    bool sessionApproved;
     readonly ComboBox monitorSelect = new()
     {
         HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40
@@ -139,7 +148,7 @@ public sealed class HostWindow : Window
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.1", 11.5, "#93B4F5", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.2", 11.5, "#93B4F5", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);
@@ -221,17 +230,26 @@ public sealed class HostWindow : Window
         stop.Click += (_, _) => Cancel();
         allow.Click += (_, _) => Decide();
         timer.Tick += (_, _) => UpdateTime();
-        Closing += (_, _) => { closed = true; Cancel(); };
+        Closing += (_, _) => { closed = true; Cancel(); HideTrayIndicator(); };
         PropertyChanged += (_, e) =>
         {
-            if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized) Cancel();
+            if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized)
+            {
+                if (active == null) return;
+                if (keepRunningMinimized.IsChecked == true && sessionApproved && !activeTrayVisible)
+                    EnsureTrayIndicator();
+                if (MinimizePolicy.ShouldCancelOnMinimize(keepRunningMinimized.IsChecked == true, sessionApproved, activeTrayVisible))
+                {
+                    Cancel();
+                }
+            }
         };
 
-        directFields.Children.Add(Label("The Android app checks this computer against the code.", 12.5, "#46536F"));
+        directFields.Children.Add(Label("The Android app checks this computer against the code.", 12.5, "#949EAF"));
         directFields.Children.Add(identityPreview);
         directFields.Children.Add(rotateIdentity);
 
-        trustedFields.Children.Add(Label("Enter the exact DNS or IP SAN from your trusted RSA server PFX. Keep the private key on this desktop.", 12.5, "#46536F"));
+        trustedFields.Children.Add(Label("Enter the exact DNS or IP SAN from your trusted RSA server PFX. Keep the private key on this desktop.", 12.5, "#949EAF"));
         trustedFields.Children.Add(name);
         trustedFields.Children.Add(path);
         trustedFields.Children.Add(browse);
@@ -353,9 +371,10 @@ public sealed class HostWindow : Window
         {
             panel.Children.Add(allowDesktop);
             panel.Children.Add(monitorSelect);
+            panel.Children.Add(keepRunningMinimized);
         }
         panel.Children.Add(start);
-        panel.Children.Add(Label("Included in 0.9.1: Remote Desktop (live Windows monitor stream + touch/zoom/pan), Device Hub controller, right-click, live keyboard (Type + Esc), hold-to-drag, scroll, media, Calculator, and session duration.", 12, "#949EAF"));
+        panel.Children.Add(Label("Included in 0.9.2: optional keep-active-when-minimized with tray indicator, Remote Desktop (monitor stream + touch/zoom/pan), Device Hub controller, right-click, live keyboard (Type + Esc), media, and session duration.", 12, "#949EAF"));
         panel.Children.Add(options);
         options.IsExpanded = address.SelectedItem as string == "127.0.0.1";
         SyncModeFields();
@@ -472,19 +491,95 @@ public sealed class HostWindow : Window
         if (!match) Cancel();
     }
 
+    void RestoreFromTray()
+    {
+        if (closed) return;
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    void EnsureTrayIndicator()
+    {
+        if (activeTrayVisible || fixture || closed) return;
+        try
+        {
+            var app = Application.Current;
+            if (app == null) return;
+            using var iconStream = typeof(HostWindow).Assembly.GetManifestResourceStream("192.png");
+            if (iconStream == null) return;
+            var menu = new NativeMenu();
+            var restore = new NativeMenuItem("Restore window");
+            restore.Click += (_, _) => Dispatcher.UIThread.Post(RestoreFromTray);
+            menu.Add(restore);
+            if (current?.AllowDesktop == true)
+            {
+                var stopVid = new NativeMenuItem("Stop screen streaming");
+                stopVid.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    current?.StopVideo();
+                    streamStatus.Text = "Screen streaming stopped by owner.";
+                });
+                menu.Add(stopVid);
+            }
+            menu.Add(new NativeMenuItemSeparator());
+            var disc = new NativeMenuItem("Disconnect & Stop");
+            disc.Click += (_, _) => Dispatcher.UIThread.Post(Cancel);
+            menu.Add(disc);
+
+            var tray = new TrayIcon
+            {
+                Icon = new WindowIcon(iconStream),
+                ToolTipText = "Universal Remote · Active session (click to restore)",
+                Menu = menu,
+                IsVisible = true
+            };
+            tray.Clicked += (_, _) => Dispatcher.UIThread.Post(RestoreFromTray);
+            var list = new TrayIcons { tray };
+            TrayIcon.SetIcons(app, list);
+            activeTray = tray;
+            activeTrayVisible = tray.IsVisible;
+        }
+        catch
+        {
+            activeTrayVisible = false;
+            activeTray = null;
+        }
+    }
+
+    void HideTrayIndicator()
+    {
+        try
+        {
+            if (activeTray != null)
+            {
+                activeTray.IsVisible = false;
+                activeTray.Dispose();
+                activeTray = null;
+            }
+            if (Application.Current is { } app) TrayIcon.SetIcons(app, new TrayIcons());
+        }
+        catch { }
+        activeTrayVisible = false;
+    }
+
     void Connected(string label)
     {
+        sessionApproved = true;
+        if (keepRunningMinimized.IsChecked == true) EnsureTrayIndicator();
         Phase("Connected", "Live", current?.Seconds ?? 900);
         panel.Children.Add(Label("Approved for this session", 13, "#34D399", FontWeight.SemiBold));
         panel.Children.Add(Label(label, 24, "#F3F5F8", FontWeight.Bold));
-        panel.Children.Add(Label("Pointer, scroll, text, media and Calculator controls are active. Keep this window open while connected.", 13.5, "#A8B1C2"));
+        panel.Children.Add(Label("Pointer, scroll, text, media and Calculator controls are active.", 13.5, "#A8B1C2"));
         if (current?.AllowDesktop == true && current.SelectedMonitor is { } mon)
         {
             streamStatus.Text = $"Remote Desktop ready for {mon.Label}. Waiting for phone to start viewing.";
             panel.Children.Add(streamStatus);
             panel.Children.Add(stopViewing);
         }
-        hint.Text = "Press Escape or minimize this window to disconnect. Pair again to reconnect.";
+        hint.Text = keepRunningMinimized.IsChecked == true && activeTrayVisible
+            ? "Minimizing keeps this session active with a system tray icon (Stop / Restore). Close or lock ends access."
+            : "Press Escape, close, or minimize this window to disconnect. Pair again to reconnect.";
     }
 
     async Task<bool> Approve(string label, string code, CancellationToken token)
@@ -522,7 +617,7 @@ public sealed class HostWindow : Window
             scroll.Offset = default;
             panel.Children.Add(Label(direct
                 ? "Preparing protected host identity and checking permissions…"
-                : "Validating PFX certificate and checking permissions…", 14, "#26354C"));
+                : "Validating PFX certificate and checking permissions…", 14, "#D5DCE8"));
             SetBadge("Starting");
             status.Text = "Starting host";
             hint.Text = "No listener during validation.";
@@ -607,6 +702,8 @@ public sealed class HostWindow : Window
         finally
         {
             lifetime.Cancel();
+            sessionApproved = false;
+            HideTrayIndicator();
             safety?.Dispose();
             safety = null;
             current = null;
@@ -631,7 +728,7 @@ public sealed class HostWindow : Window
                 "idle-timeout" or "rate-limit" or "invalid-frame" or "input-error" or "socket-closed" => reason,
                 _ => "closed"
             };
-            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.1 reason={safeReason} duration={configuredSeconds}s";
+            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.2 reason={safeReason} duration={configuredSeconds}s";
             var lines = File.Exists(logPath) ? File.ReadAllLines(logPath).TakeLast(19).ToList() : [];
             lines.Add(entry);
             File.WriteAllLines(logPath, lines);
@@ -688,6 +785,10 @@ public sealed class HostWindow : Window
         allowDesktop.IsChecked = true;
         if (!monitorSelect.IsEnabled || availableMonitors.Count == 0) throw new InvalidOperationException();
         allowDesktop.IsChecked = false;
+        keepRunningMinimized.IsChecked = true;
+        if (keepRunningMinimized.IsChecked != true) throw new InvalidOperationException();
+        keepRunningMinimized.IsChecked = false;
+        sessionApproved = false;
         Setup("Synthetic fixture complete");
         modeSelect.SelectedIndex = 1;
         if (!trustedFields.IsVisible) throw new InvalidOperationException();

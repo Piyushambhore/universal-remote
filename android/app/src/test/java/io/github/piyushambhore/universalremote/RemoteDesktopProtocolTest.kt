@@ -26,6 +26,34 @@ class RemoteDesktopProtocolTest {
         assertEquals(5000 to 5000, zoomedCenter)
         val zoomedLeft = CoordinateMapper.mapTouchToNormalized(640f, 360f, 1280f, 720f, 1280, 720, zoom = 2f, panX = 640f, panY = 0f)
         assertEquals(2500 to 5000, zoomedLeft)
+
+        // Fill mode on portrait phone (1080x2400) streaming 16:9 (1280x720):
+        // scale = max(1080/1280, 2400/720) = 3.3333 -> renderedW = 4266.67, overflowX = (4266.67-1080)/2 = 1593.33
+        val (fillMaxX, fillMaxY) = CoordinateMapper.maxPan(1080f, 2400f, 1280, 720, zoom = 1f, fillMode = true)
+        assertTrue("Expected horizontal pan overflow in Fill portrait, got $fillMaxX", fillMaxX > 1500f)
+        assertEquals(0f, fillMaxY, 0.5f)
+        val fillCenter = CoordinateMapper.mapTouchToNormalized(540f, 1200f, 1080f, 2400f, 1280, 720, fillMode = true)
+        assertNotNull(fillCenter)
+        assertTrue(fillCenter!!.first in 4990..5010 && fillCenter.second in 4990..5010)
+        // Panning all the way to the left edge exposes x=0 at the left side of the phone screen.
+        val fillLeftEdge = CoordinateMapper.mapTouchToNormalized(0f, 1200f, 1080f, 2400f, 1280, 720, zoom = 1f, panX = fillMaxX, panY = 0f, fillMode = true)
+        assertNotNull(fillLeftEdge)
+        assertTrue("Expected left edge near 0, got ${fillLeftEdge!!.first}", fillLeftEdge.first <= 10)
+        // Fit mode on portrait phone at zoom=1 has zero pan overflow.
+        val (fitMaxX, fitMaxY) = CoordinateMapper.maxPan(1080f, 2400f, 1280, 720, zoom = 1f, fillMode = false)
+        assertEquals(0f, fitMaxX, 0.5f)
+        assertEquals(0f, fitMaxY, 0.5f)
+    }
+
+    @Test
+    fun overlayControlsStateTogglesCleanly() {
+        val initial = OverlayControlsState()
+        assertTrue(initial.visible)
+        val hidden = initial.hide()
+        assertTrue(!hidden.visible)
+        val restored = hidden.show()
+        assertTrue(restored.visible)
+        assertTrue(!restored.toggle().visible)
     }
 
     @Test
