@@ -1,17 +1,16 @@
-# Universal Remote v0.9.1 • Device Hub & Windows Remote Desktop
+# Universal Remote v0.9.2 • Minimize tray opt-in & immersive Desktop
 
-Preview prerelease. Read `SETUP.md` before installing and verify every download against `SHA256SUMS.txt`.
+Read `SETUP.md` before installing and verify every download against `SHA256SUMS.txt`.
 
-## What changed in v0.9.1
-- **Windows PC → Android Remote Desktop (`desktop1`):** Explicit opt-in on Windows (`Allow Remote Desktop` checkbox, unchecked by default) with explicit monitor selection, live `gdiplus.dll` adaptive JPEG stream over a dedicated single-use pinned-TLS WSS channel (`/v1/video`, ack-paced latest-frame backpressure), and normalized `abs` (`0..10000`) pointer mapping strictly inside the chosen monitor.
-- **Android Device Hub UI:** Matte near-black graphite device hub, neutral `Not streaming` placeholder when no authorized live stream is active, prominent `Open desktop` button, and a floating **Controller** capsule that expands into a unified bottom sheet (trackpad, genuine `Left click` / `Right click` (`rclick`), media/volume bar, and inline `Keyboard`, `Media`, `Present`, `Desktop` mode bar).
-- **Live Desktop screen (full-screen / landscape):** Edge-to-edge live desktop canvas with pinch-zoom (`1×–4×`), pan, tap-click, hold-drag, floating translucent status pill, and floating toolbar (keyboard, trackpad/cursor, fit, zoom, disconnect). Activity rotation preserves the live session without dropping.
-- **Windows Host dark theme:** Matching matte dark graphite theme (`ThemeVariant.Dark`) while keeping explicit approval warnings, `Stop screen streaming`, lock/minimize protections, and sanitized `last-session.log` intact.
-- **Genuine `rclick` & `esc`:** Added right-click and Escape key support on Windows and macOS adapters.
-- **Zero reverse phone-to-PC streaming:** Experimental phone-screen-on-PC prototypes remain excluded.
+## What changed in v0.9.2
+- **Windows minimize opt-in + system tray indicator:** Minimizing the host window no longer forces a disconnect when you check **Keep session active when minimized (shows system tray indicator)** (unchecked by default). During an approved session, a visible tray icon provides **Restore window**, **Stop screen streaming**, and **Disconnect & Stop**. If the tray icon cannot be shown, the session fails closed. Close, lock, logoff, sleep, and bound network loss always end access immediately.
+- **Android Live Desktop Show/Hide Controls:** Tap the **Hide controls** (eye-off) button in the bottom floating toolbar to clear all overlays, leaving only a compact safe-area `Controls` + `×` quick-disconnect handle that does not block desktop pointer input.
+- **True immersive `Fit` / `Fill` viewport + coordinate mapping:** Status and navigation bars hide cleanly while viewing Live Desktop (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) and restore on exit. Toggle between **Fit** (entire monitor, no distortion, ignores letterbox touches) and **Fill** (edge-to-edge crop with accurate pan clamped to image overflow). Touch coordinates map accurately across aspect ratios, orientation, zoom (`1×–4×`), and pan.
+- Preserves Device Hub, expandable controller sheet, right-click (`rclick`), live keyboard (`Type` + `Esc`), media, presentation, and secure QR pairing.
 
-## Truthful scope, signing & testing limits
-- Desktop builds are **unsigned** (Windows x64) or **ad hoc integrity signed only** (macOS Apple silicon). The Android APK is **debug-signed for testing** (`io.github.piyushambhore.universalremote`, `versionCode 20`, same debug cert as `v0.7.x`–`v0.9.0`). Permissions: `INTERNET` + optional `CAMERA` only.
-- Remote Desktop streams unlocked, awake **Windows hosts only** using adaptive `gdiplus.dll` MJPEG/JPEG (not H.264/MediaCodec). Each session requires fresh QR + 6-digit desktop consent.
+## Truthful signing & scope limits
+- Desktop builds are **unsigned** (Windows x64) or **ad hoc integrity signed only** (macOS Apple silicon). Respect operating system warnings.
+- The Android APK is **debug-signed for testing** (`io.github.piyushambhore.universalremote`, `versionCode 21`, same debug key as `v0.7.x`–`v0.9.1`). Permissions: `INTERNET` + optional `CAMERA` only. No Play Store release.
+- Remote Desktop streams unlocked, awake **Windows hosts** using adaptive `gdiplus.dll` MJPEG/JPEG. Each session requires fresh QR + 6-digit desktop consent.
 - Microsoft Store public beta packaging (`v0.7.1.0`) remains separate and unchanged.
-- Automated CI covers Windows, macOS, Ubuntu Playwright, and Android JVM unit/lint/APK builds. Physical device testing on Nothing Phone 3a Pro and macOS hardware remains open.
+- Automated CI covers Windows, macOS, Ubuntu Playwright, and Android JVM/lint/APK builds. Live physical testing of tray minimize and immersive insets on Nothing Phone 3a Pro remains open.
