@@ -28,10 +28,12 @@ sealed class DesktopSafety : IDisposable
     readonly CancellationTokenSource lifetime;
     readonly OwnerPulse pulse = new(TimeProvider.System);
     readonly int generation;
+    readonly System.Net.IPAddress? boundAddress;
 
-    public DesktopSafety(CancellationTokenSource lifetime)
+    public DesktopSafety(CancellationTokenSource lifetime, System.Net.IPAddress? boundAddress = null)
     {
         this.lifetime = lifetime;
+        this.boundAddress = boundAddress;
         try
         {
             if (OperatingSystem.IsWindows())
@@ -49,7 +51,30 @@ sealed class DesktopSafety : IDisposable
     {
         try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
     }
-    void Network(object? sender, EventArgs e) => Revoke();
+    void Network(object? sender, EventArgs e)
+    {
+        if (boundAddress != null && !System.Net.IPAddress.IsLoopback(boundAddress) && IsBoundAddressActive(boundAddress))
+            return;
+        Revoke();
+    }
+
+    internal static bool IsBoundAddressActive(System.Net.IPAddress expected)
+    {
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces()
+                         .Where(n => n.OperationalStatus == OperationalStatus.Up &&
+                                     Binding.Rank(n.NetworkInterfaceType, n.Name + " " + n.Description, false) >= 0))
+            {
+                foreach (var ua in nic.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.Equals(expected) && Binding.ValidMask(ua.IPv4Mask)) return true;
+                }
+            }
+            return false;
+        }
+        catch { return false; }
+    }
     void Switch(object sender, SessionSwitchEventArgs e) => Revoke();
     void Power(object sender, PowerModeChangedEventArgs e)
     {

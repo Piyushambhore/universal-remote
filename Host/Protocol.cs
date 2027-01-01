@@ -12,12 +12,19 @@ public interface IDesktop
 {
     string Platform { get; }
     void Apply(Command command);
+    bool Focus(bool capture) => false;
+    void ForgetFocus() { }
 }
 
 public static class Wire
 {
     public const int MaxBytes = 1024;
     public static readonly string[] Capabilities = ["pointer", "text", "media", "calculator"];
+
+    public static readonly string[] LiveCapabilities = [.. Capabilities, "live1"];
+    public static bool Key(string key) => key is "arm" or "backspace" or "enter" or "tab" or
+        "left" or "right" or "up" or "down" or "shiftLeft" or "shiftRight" or "shiftUp" or "shiftDown" or
+        "shiftTab" or "copy" or "paste" or "undo" or "next" or "previous";
 
     // Arrays give a single canonical arity. No ignored fields or duplicate keys.
     public static string ReadHello(ReadOnlyMemory<byte> data, string ticket)
@@ -59,6 +66,8 @@ public static class Wire
             {
                 "text" when value.Length is > 0 and <= 80 &&
                     !value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029') => new("text", Value: value),
+                "key" when Key(value) => new("key", Value: value),
+                "drag" when value is "down" or "up" => new("drag", Value: value),
                 "media" when value is "toggle" or "up" or "down" or "mute" => new("media", Value: value),
                 "launch" when value == "calculator" => new("launch", Value: value),
                 _ => throw new InvalidDataException()

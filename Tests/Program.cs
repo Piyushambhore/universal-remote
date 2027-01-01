@@ -157,11 +157,91 @@ for (int tick = 0; tick < 900; tick++)
 }
 Assert(true, "36,000 accepted and 900 rejected in 15 simulated minutes");
 
+foreach (int limit in new[] { 0, 900, 1800, 3600 })
+{
+    Assert(Session.Duration(limit, true) == limit, "negotiated duration");
+    Assert(Session.Duration(limit, false) == 900, "legacy ceiling");
+}
+Reject(() => Session.Duration(999, true), "unsupported duration");
+var target = new TestTarget();
+using (var activeInput = new LiveInput(target))
+{
+    Assert(activeInput.TryApply(new("key", Value: "arm")), "keyboard armed");
+    target.Selected = false;
+    Assert(!activeInput.TryApply(new("key", Value: "backspace")), "focus change");
+    target.Selected = true;
+    Assert(!activeInput.TryApply(new("text", Value: "synthetic")), "no replay after focus returns");
+    Assert(target.History.Count == 0, "no unapproved edits");
+    activeInput.TryApply(new("drag", Value: "down"));
+    Reject(() => activeInput.TryApply(new("drag", Value: "down")), "duplicate drag");
+}
+Assert(target.History.Select(c => c.Value).SequenceEqual(new[] { "down", "up" }), "cancel releases drag once");
+foreach (var chord in new[] { "copy", "paste", "undo", "shiftTab", "shiftLeft" })
+{
+    var emitted = new List<NativeDesktop.Input>();
+    Reject(() => NativeDesktop.SendPairs(new("key", Value: chord), inputs =>
+    {
+        int n = Math.Min(2, inputs.Length);
+        emitted.AddRange(inputs.Take(n));
+        return (uint)n;
+    }), "partial chord stops");
+    Assert(emitted.Count == 4 && emitted[0].VirtualKey == emitted[3].VirtualKey &&
+        emitted[1].VirtualKey == emitted[2].VirtualKey && emitted.Skip(2).All(e => (e.KeyFlags & 2) != 0),
+        "release in reverse order");
+}
+foreach (var invalid in new[] { "[1,1,\"key\",\"shell\"]", "[1,1,\"drag\",\"hold\"]" })
+    Reject(() => Wire.ReadCommand(Encoding.UTF8.GetBytes(invalid), 1), "reject arbitrary input");
+
 Console.WriteLine($"PASS {count} protocol, address, session, identity, persistence, QR and rate checks");
 await Smoke.Run(approve: false);
 await Smoke.Run(revoke: true);
 await Smoke.RunV2Pinned();
+await RunDragTimeoutAndEndReasonRegression();
 return await Smoke.Run();
+
+static async Task RunDragTimeoutAndEndReasonRegression()
+{
+    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+    using var id = HostIdentity.CreateEphemeral(IPAddress.Loopback);
+    var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
+    var desktop = new TestTarget();
+    var consent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var session = new Session(desktop, (_, _, ct) => consent.Task.WaitAsync(ct), TimeProvider.System, stop.Token);
+    await using var app = Server.Build(binding, id.Certificate, session);
+    await app.StartAsync(stop.Token);
+    string origin = app.Urls.Single();
+    using var ws = new System.Net.WebSockets.ClientWebSocket();
+    ws.Options.Proxy = null;
+    ws.Options.SetRequestHeader("Origin", origin);
+    ws.Options.SetRequestHeader("X-UR-Input", "live1");
+    ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+    await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
+    Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
+        System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+    async Task<string> Recv() { var b = new byte[1024]; var r = await ws.ReceiveAsync(b.AsMemory(), stop.Token); return Encoding.UTF8.GetString(b, 0, r.Count); }
+    await Send(1, "pair", session.Ticket, "DragCheck");
+    await Recv();
+    consent.SetResult(true);
+    var approved = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+    await Send(1, "ready", approved[2].GetString()!);
+    await Recv();
+    // Send drag down + 1s status keepalives past 5s (must stay alive and never abort).
+    await Send(1, 1, "drag", "down");
+    await Recv();
+    for (int s = 2; s <= 5; s++)
+    {
+        await Task.Delay(1000, stop.Token);
+        await Send(1, s, "status");
+        if (!(await Recv()).Contains("\"status\"")) throw new Exception("Expected status during drag keepalive");
+    }
+    // Now go silent for >3s during drag: host MUST release drag safely and record drag-timeout.
+    await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+    if (session.EndReason != "drag-timeout") throw new Exception("Expected drag-timeout, got " + session.EndReason);
+    if (!desktop.History.Select(c => c.Value).SequenceEqual(new[] { "down", "up" }))
+        throw new Exception("Drag was not cleanly released on drag-timeout");
+    await app.StopAsync(stop.Token);
+    Console.WriteLine("PASS drag keepalive survives 5s and dead-peer drag-timeout releases button cleanly.");
+}
 
 sealed class Clock : TimeProvider
 {
@@ -175,4 +255,13 @@ sealed class NullDesktop : IDesktop
 {
     public string Platform => "Windows";
     public void Apply(Command command) => throw new InvalidOperationException();
+}
+
+sealed class TestTarget : IDesktop
+{
+    public string Platform => "Fixture";
+    public bool Selected = true;
+    public List<Command> History = [];
+    public bool Focus(bool capture) => Selected;
+    public void Apply(Command command) => History.Add(command);
 }

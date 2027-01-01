@@ -147,12 +147,15 @@ class PinnedTlsIntegrationTest {
                     // 3. Read ready
                     val readyMsg = readWsText(input) ?: return
                     received.add(readyMsg)
-                    sendWsText(output, "[1,\"online\",\"Windows\",[\"pointer\",\"text\",\"media\",\"calculator\"],900]")
+                    sendWsText(output, "[1,\"online\",\"Windows\",[\"pointer\",\"text\",\"media\",\"calculator\",\"live1\"],1800]")
                     if (dropAfterOnline) return
                     while (running.get()) {
                         val msg = readWsText(input) ?: break
                         received.add(msg)
                         val arr = JSONArray(msg)
+                        if (arr.getString(2) in listOf("click","key","text","drag")) {
+                            sendWsText(output, JSONArray().put(1).put("ack").put(arr.getInt(1)).toString())
+                        }
                         if (arr.length() == 3 && arr.getString(2) == "status") {
                             sendWsText(output, "[1,\"status\",895]")
                         }
@@ -238,7 +241,16 @@ class PinnedTlsIntegrationTest {
                 client.onMoveSample(4f, 6f, sensitivity = 1.5f)
                 assertTrue(client.sendClick())
                 assertTrue(client.sendScroll(1))
-                assertTrue(client.sendText("synthetic"))
+                val session = connected as SessionState.Connected
+                assertTrue(session.secondsLeft == 1800)
+                assertFalse(client.live(session.epoch - 1, "key", "backspace"))
+                assertTrue(client.live(session.epoch, "key", "arm"))
+                assertTrue(client.live(session.epoch, "text", "synthetic"))
+                assertTrue(client.live(session.epoch, "key", "backspace"))
+                assertTrue(waitForState(client) {
+                    it is SessionState.Connected && it.keyboard == "Input confirmed"
+                } is SessionState.Connected)
+                assertTrue((client.state.value as SessionState.Connected).keyboard == "Input confirmed")
                 assertTrue(client.sendMedia("toggle"))
                 assertTrue(client.launchCalculator())
                 // A motion tail must arrive without another event or a gesture-end callback.

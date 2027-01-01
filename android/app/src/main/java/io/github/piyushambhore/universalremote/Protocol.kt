@@ -12,7 +12,9 @@ sealed interface SessionState {
         val capabilities: Set<String>,
         val secondsLeft: Int,
         val shortFingerprint: String,
-        val notice: String = ""
+        val notice: String = "",
+        val epoch: Long = 0,
+        val keyboard: String = "Tap to type"
     ) : SessionState
 }
 
@@ -21,6 +23,7 @@ sealed interface ServerMessage {
     data class Approved(val nonce: String) : ServerMessage
     data class Online(val platform: String, val capabilities: Set<String>, val seconds: Int) : ServerMessage
     data class Status(val seconds: Int) : ServerMessage
+    data class Receipt(val sequence: Int, val accepted: Boolean) : ServerMessage
     data object Slow : ServerMessage
 }
 
@@ -28,7 +31,7 @@ object WireProtocol {
     const val VERSION = 1
     const val MAX_FRAME_BYTES = 1024
     const val MAX_OUTBOUND_QUEUE_BYTES = 4096L
-    val KNOWN_CAPABILITIES = setOf("pointer", "text", "media", "calculator")
+    val KNOWN_CAPABILITIES = setOf("pointer", "text", "media", "calculator", "live1")
     val ALLOWED_MEDIA = setOf("toggle", "up", "down", "mute")
 
     private val DIGITS_6 = Regex("^[0-9]{6}$")
@@ -68,6 +71,16 @@ object WireProtocol {
         val valid = PairPayload.validateTextInput(text)
         return checkSize(JSONArray().put(VERSION).put(sequence).put("text").put(valid).toString())
     }
+
+    fun encodeLive(sequence: Int, op: String, value: String): String {
+        require(sequence > 0)
+        if (op == "text") return encodeText(sequence, value)
+        require((op == "key" && value in keys) || (op == "drag" && value in setOf("down", "up")))
+        return checkSize(JSONArray().put(VERSION).put(sequence).put(op).put(value).toString())
+    }
+
+    private val keys = setOf("arm", "backspace", "enter", "tab", "left", "right", "up", "down",
+        "shiftLeft", "shiftRight", "shiftUp", "shiftDown", "shiftTab", "copy", "paste", "undo", "next", "previous")
 
     fun encodeMedia(sequence: Int, action: String): String {
         require(sequence >= 1) { "Invalid sequence." }
@@ -130,16 +143,21 @@ object WireProtocol {
                 for (i in 0 until capsArr.length()) {
                     val c = capsArr.get(i)
                     require(c is String && c in KNOWN_CAPABILITIES) { "Unsupported capability." }
-                    caps.add(c)
+                    require(caps.add(c))
                 }
-                require(seconds is Int && seconds in 1..900) { "Invalid session duration." }
+                require(seconds is Int && (seconds == 900 || ("live1" in caps && seconds in setOf(1800, 3600, 0)))) { "Invalid session duration." }
                 ServerMessage.Online(platform, caps, seconds)
             }
             "status" -> {
                 require(arr.length() == 3) { "Invalid status frame." }
                 val seconds = arr.get(2)
-                require(seconds is Int && seconds in 0..900) { "Invalid status seconds." }
+                require(seconds is Int && seconds in 0..3600) { "Invalid status seconds." }
                 ServerMessage.Status(seconds)
+            }
+            "ack", "focus" -> {
+                val seq = arr.get(2)
+                require(arr.length() == 3 && seq is Int && seq > 0)
+                ServerMessage.Receipt(seq, kind == "ack")
             }
             "slow" -> {
                 require(arr.length() == 2) { "Invalid slow frame." }
@@ -204,7 +222,12 @@ class ProtocolStateMachine {
         }
         is ServerMessage.Status -> {
             require(phase == Phase.CONNECTED) { "Unexpected status message." }
+            require(if (secondsLeft == 0) msg.seconds == 0 else msg.seconds in 1..secondsLeft)
             secondsLeft = msg.seconds
+            null
+        }
+        is ServerMessage.Receipt -> {
+            require(phase == Phase.CONNECTED && "live1" in capabilities && msg.sequence <= sequence)
             null
         }
         is ServerMessage.Slow -> {
@@ -227,4 +250,20 @@ class ProtocolStateMachine {
         platform = ""
         secondsLeft = 0
     }
+}
+
+// Keep only sequence numbers and action classes. Never retain user text for retries.
+internal class Receipts {
+    data class Pending(val sequence: Int, val type: String, val sent: Long)
+    private val pending = java.util.ArrayDeque<Pending>()
+    fun record(sequence: Int, type: String, now: Long) {
+        require(pending.size < 24)
+        pending.addLast(Pending(sequence, type, now))
+    }
+    fun take(sequence: Int): String {
+        require(pending.peekFirst()?.sequence == sequence)
+        return pending.removeFirst().type
+    }
+    fun expired(now: Long) = pending.peekFirst()?.let { now - it.sent >= 3000L } ?: false
+    fun reset() = pending.clear()
 }

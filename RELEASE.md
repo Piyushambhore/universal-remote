@@ -1,19 +1,18 @@
-# Universal Remote v0.7.8 · OLED Android UI & pairing polish
+# Universal Remote v0.8.1 • Connection stability & live keyboard
 
-[Live simulation](https://universal-remote.pages.dev/) · [Setup guide](https://github.com/Piyushambhore/universal-remote/blob/v0.7.8/SETUP.md) · [Previous v0.7.1](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.1) · [v0.7.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.7.0) · [v0.5.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.5.0) · [v0.1.0](https://github.com/Piyushambhore/universal-remote/releases/tag/v0.1.0)
+Preview prerelease. Read `SETUP.md` before installing and verify every download against `SHA256SUMS.txt`.
 
-Combines the verified `v0.7.7` desktop pairing/session safeguards and ordered cursor motion with a brand-new native **OLED charcoal + cobalt** Android Jetpack Compose interface (`versionCode=15`).
+## What changed in v0.8.1
+- **Drag stability fix:** Android sends a 1-second `status` keepalive only while a drag button is held so pausing a drag no longer hits the host's 3-second dead-man release timer. The host still releases any stuck drag button cleanly if the phone disappears.
+- **Safe drag auto-release:** Pressing media, click, scroll, Calculator, or typing actions during an active drag cleanly sends `drag("up")` first and suppresses duplicate stale UI `drag("up")` events.
+- **Focus-loss handling:** Missing or changed desktop focus disarms live typing only instead of closing the entire session.
+- **Screen-awake while connected:** Android sets `FLAG_KEEP_SCREEN_ON` only during `SessionState.Connected` (cleared on disconnect/`onStop`) so auto-lock does not terminate active control.
+- **Sanitized close reasons:** The host sends a bounded 250 ms WebSocket Close frame with a constant reason (`drag-timeout`, `idle-timeout`, `owner-revoked`, `session-expired`, `rate-limit`, `invalid-frame`, `input-error`, `socket-closed`) and records a sanitized line in `%LOCALAPPDATA%\UniversalRemote\last-session.log` (zero IPs, QR codes, tickets, or typed text).
+- **Network churn hardening:** `DesktopSafety` revokes on `NetworkAddressChanged` only when the selected bound IPv4 address is no longer active on an operational interface.
+- **0.8 feature discoverability:** Added visible capability badges (`Live keys`, `Drag`, `Scroll`, `Media`, `Calc`) on Android and clear setup notes covering live keyboard (`Type` tab), hold-to-drag, two-finger scroll, and user-selected session duration (`15 min / 30 min / 1 hr / Until disconnect`).
 
-## Highlights
-
-- **Brand-new Android UI:** Pure `#090A0D` OLED charcoal canvas with restrained `#2563EB`/`#3B82F6` cobalt accents (zero gradients), calm single **Scan QR code** pairing screen, always-visible **Disconnect** header pill, dominant rounded dot-grid trackpad + tactile scroll rail, cohesive **Media / Type / Speed** tab bar, responsive portrait & landscape layouts, `≥48dp` touch targets, screen-reader labels, and `FLAG_SECURE` preserved.
-- **Same debug signing key:** `Universal-Remote-0.7.8-android-test.apk` uses the same debug signing certificate (`62c9d0e0...070abd80`) as `v0.7.0`/`v0.7.1` for seamless in-place updates.
-- **Desktop pairing & safety (`v0.7.7`):** Improved visible pairing, session guards, ordered motion dispatch, and `89` protocol/address/session/identity/persistence/QR/rate checks plus `4` HTTPS/WSS scenarios.
-
-## Verification & Limits
-
-- Verify every download against `SHA256SUMS.txt`.
-- Desktop builds have no trusted publisher signature or Apple notarization.
-- `Universal-Remote-0.7.8-android-test.apk` is a CI debug-signed testing APK (no Play Store release, no private signing keys committed or published).
-- Automated CI validates Windows MSI clean/upgrade/uninstall, macOS DMG/Swift adapter, Playwright Chromium/WebKit tests, Android `18/18` JVM/TLS/coalescing tests, and lint.
-- Microsoft Store MSIX `0.7.1.0` (`9P23PZTNDNS8`) remains untouched in certification.
+## Truthful scope, signing & testing limits
+- Desktop builds are **unsigned** (Windows x64) or **ad hoc integrity signed only** (macOS Apple silicon). The Android APK is **debug-signed for testing** (package `io.github.piyushambhore.universalremote`, `versionCode 18`, same debug cert as `v0.7.x`/`v0.8.0`). No Play Store release.
+- Microsoft Store public beta packaging (`v0.7.1.0`) remains separate and unchanged.
+- Saved trusted devices, UDP/BLE nearby discovery, view-only screen sharing, and experimental BLE HID are **not** included in `v0.8.1` (they live in separate preview candidate `v0.8.8`).
+- Automated CI runs on Windows, macOS, Ubuntu, and Android JVM. Full physical re-verification on Android→Windows, Android→macOS, and iPhone/Chrome PWAs remains open.

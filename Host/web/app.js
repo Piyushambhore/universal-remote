@@ -54,7 +54,7 @@ function transmit(...args) {
 
 function status(seconds) {
   lastResponse = Date.now();
-  $('time').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' left';
+  $('time').textContent = seconds === 0 ? 'Until disconnect' : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' left';
 }
 
 $('connect').onclick = () => {
@@ -71,7 +71,7 @@ $('connect').onclick = () => {
   }
   $('ticket').value = '';
   view('Pairing');
-  const ws = socket = new WebSocket('wss://' + location.host + '/v1');
+  const ws = socket = new WebSocket('wss://' + location.host + '/v1', 'ur.time1');
   deadline = setTimeout(() => { if (socket === ws) disconnect('Pairing timed out.'); }, 55000);
   ws.onopen = () => {
     if (socket === ws) ws.send(JSON.stringify([1, 'pair', ticket, phone]));
@@ -85,7 +85,7 @@ $('connect').onclick = () => {
       if (!Array.isArray(msg)) throw Error();
     } catch { return disconnect('Invalid response. Pair again.'); }
     const [v, kind, value, caps, seconds] = msg;
-    const validTime = n => Number.isInteger(n) && n >= 1 && n <= 900;
+    const validTime = n => Number.isInteger(n) && n >= 0 && n <= 3600;
     if (v !== 1) return disconnect('Version mismatch.');
     if (phase === 'Pairing' && kind === 'verify' && msg.length === 3 && typeof value === 'string' && /^[0-9]{6}$/.test(value)) {
       $('digits').textContent = value;

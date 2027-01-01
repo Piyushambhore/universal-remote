@@ -85,6 +85,13 @@ public sealed class HostWindow : Window
     };
     readonly Button start = ButtonFor("Pair", accent: true);
     readonly Button stop = ButtonFor("Disconnect", danger: true);
+    readonly ComboBox duration = new()
+    {
+        ItemsSource = new[] { "15 minutes", "30 minutes", "1 hour", "Until disconnect" },
+        SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40
+    };
+    Session? current;
+    bool openEnded;
     readonly Button allow = ButtonFor("Approve this phone", accent: true);
     readonly Button browse = ButtonFor("Choose certificate…");
     readonly Button refresh = ButtonFor("Refresh networks");
@@ -119,7 +126,7 @@ public sealed class HostWindow : Window
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.7.8", 11.5, "#1747CC", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.8.1", 11.5, "#1747CC", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);
@@ -313,8 +320,11 @@ public sealed class HostWindow : Window
         panel.Children.Add(Label("Choose your phone app"));
         panel.Children.Add(modeSelect);
         panel.Children.Add(trustedFields);
+        AutomationProperties.SetName(duration, "Access duration");
+        panel.Children.Add(Label("Access after approval"));
+        panel.Children.Add(duration);
         panel.Children.Add(start);
-        panel.Children.Add(Label("Scan the code. Then approve one phone for up to 15 minutes."));
+        panel.Children.Add(Label("Included in 0.8.1: live keyboard (Type tab), hold-to-drag, two-finger scroll, media, Calculator, and session duration. Saved trusted devices and nearby discovery are in separate preview candidate v0.8.8.", 12, "#485574"));
         panel.Children.Add(options);
         options.IsExpanded = address.SelectedItem as string == "127.0.0.1";
         SyncModeFields();
@@ -329,9 +339,10 @@ public sealed class HostWindow : Window
     void UpdateTime()
     {
         if (safety?.Refresh() == false) { Cancel(); return; }
+        if (openEnded) { status.Text = "Connected · Until disconnect"; return; }
         var left = deadline - DateTimeOffset.UtcNow;
         if (left <= TimeSpan.Zero) { Cancel(); return; }
-        status.Text = $"{mode}  ·  {left:mm\\:ss} left";
+        status.Text = $"{mode}  ·  {(int)left.TotalMinutes}:{left.Seconds:D2} left";
     }
 
     void Phase(string title, string badgeText, int seconds)
@@ -341,8 +352,9 @@ public sealed class HostWindow : Window
         bitmap?.Dispose(); bitmap = null;
         stop.IsVisible = true;
         deadline = DateTimeOffset.UtcNow.AddSeconds(seconds);
+        openEnded = seconds == 0;
         mode = title;
-        stop.Content = seconds == 900 ? "Disconnect" : "Cancel pairing";
+        stop.Content = title == "Connected" ? "Disconnect" : "Cancel pairing";
         SetBadge(badgeText);
         UpdateTime();
         timer.Start();
@@ -408,7 +420,10 @@ public sealed class HostWindow : Window
         panel.Children.Add(Label("Request from “" + label + "”", 20, "#181D29", FontWeight.SemiBold));
         panel.Children.Add(Label("The phone supplies this name. Enter the six digits shown on your phone.", 13.5, "#46536F"));
         panel.Children.Add(digits);
-        panel.Children.Add(Label("Approving grants pointer, clicks, typing in focused apps, media keys and Calculator. Close private windows first.", 12.5, "#485574"));
+        panel.Children.Add(Label("Approving grants pointer, clicks, typing, shortcuts (including paste), media keys and Calculator. Close private windows first.", 12.5, "#485574"));
+        int limit = current?.Seconds ?? 900;
+        panel.Children.Add(Label(limit == 0 ? "Access until disconnect. Stay at this computer." :
+            $"Access for {limit / 60} minutes. Stay at this computer.", 14, "#1747CC", FontWeight.SemiBold));
         panel.Children.Add(allow);
         hint.Text = "If you did not request access, press Escape.";
         digits.Focus();
@@ -426,7 +441,7 @@ public sealed class HostWindow : Window
 
     void Connected(string label)
     {
-        Phase("Connected", "Live", 900);
+        Phase("Connected", "Live", current?.Seconds ?? 900);
         panel.Children.Add(Label("Approved for this session", 13, "#1747CC", FontWeight.SemiBold));
         panel.Children.Add(Label(label, 24, "#181D29", FontWeight.Bold));
         panel.Children.Add(Label("Pointer, scroll, text, media and Calculator controls are active. Keep this window open while connected.", 13.5, "#46536F"));
@@ -475,7 +490,7 @@ public sealed class HostWindow : Window
             stop.IsVisible = true;
             NativeDesktop.Check();
             stop.Content = "Cancel pairing";
-            safety = new DesktopSafety(lifetime);
+            safety = new DesktopSafety(lifetime, binding.Address);
             if (!NativeDesktop.Permitted())
                 throw new SetupError("Review Accessibility in System Settings → Privacy & Security. Grant access only to Universal Remote, then restart.");
             if (!safety.Safe()) throw new SetupError("Unlock this computer. Return to the main desktop and select Pair.");
@@ -490,8 +505,8 @@ public sealed class HostWindow : Window
             token.ThrowIfCancellationRequested();
             if (!safety.Refresh()) throw new SetupError("Setup took too long. Check your network and select Pair.");
             var serverCert = hostIdentity?.Certificate ?? certificate!;
-            var session = new Session(new NativeDesktop(), Approve, TimeProvider.System, token,
-                label => Dispatcher.UIThread.Invoke(() => { token.ThrowIfCancellationRequested(); Connected(label); }), safety.Safe);
+            var session = current = new Session(new NativeDesktop(), Approve, TimeProvider.System, token,
+                label => Dispatcher.UIThread.Invoke(() => { token.ThrowIfCancellationRequested(); Connected(label); }), safety.Safe, duration.SelectedIndex switch { 1 => 1800, 2 => 3600, 3 => 0, _ => 900 });
             await using var app = Server.Build(binding, serverCert, session);
             using var stopping = app.Lifetime.ApplicationStopping.Register(lifetime.Cancel);
             try
@@ -500,6 +515,8 @@ public sealed class HostWindow : Window
                 token.ThrowIfCancellationRequested();
                 ShowPair(binding.Origin, session.Ticket, hostIdentity);
                 await session.Ended.WaitAsync(token);
+                message = DescribeEndReason(session.EndReason, direct);
+                RecordSanitizedSessionEnd(session.EndReason, session.Seconds);
             }
             finally
             {
@@ -539,12 +556,51 @@ public sealed class HostWindow : Window
             lifetime.Cancel();
             safety?.Dispose();
             safety = null;
+            current = null;
+            duration.SelectedIndex = 0;
             active = null;
             consent = null; challenge = null;
             password.Text = digits.Text = "";
             if (!closed) Setup(message);
         }
     }
+
+    static void RecordSanitizedSessionEnd(string reason, int configuredSeconds)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UniversalRemote");
+            Directory.CreateDirectory(dir);
+            string logPath = Path.Combine(dir, "last-session.log");
+            string safeReason = reason switch
+            {
+                "client-bye" or "session-expired" or "owner-revoked" or "drag-timeout" or
+                "idle-timeout" or "rate-limit" or "invalid-frame" or "input-error" or "socket-closed" => reason,
+                _ => "closed"
+            };
+            string entry = $"{DateTimeOffset.UtcNow:O} version=0.8.1 reason={safeReason} duration={configuredSeconds}s";
+            var lines = File.Exists(logPath) ? File.ReadAllLines(logPath).TakeLast(19).ToList() : [];
+            lines.Add(entry);
+            File.WriteAllLines(logPath, lines);
+        }
+        catch { /* Non-fatal sanitized telemetry file. */ }
+    }
+
+    static string DescribeEndReason(string reason, bool direct) => reason switch
+    {
+        "client-bye" => "Phone disconnected. Select Pair for a fresh QR code.",
+        "session-expired" => "Session duration ended. Select Pair for a fresh QR code.",
+        "owner-revoked" => "Access stopped (desktop lock, network change, or window closed). Select Pair to start again.",
+        "drag-timeout" => "Drag paused without signal for 3 seconds; button released and session closed.",
+        "idle-timeout" => "No signal from phone for 20 seconds. Check Wi-Fi and pair again.",
+        "rate-limit" => "Input limit reached. Select Pair to start again.",
+        "invalid-frame" => "Unexpected protocol frame rejected. Update both apps and pair again.",
+        "input-error" => "Windows blocked desktop input (for example, an elevated window or lock screen). Pair again.",
+        "socket-closed" => "Connection closed by phone or Wi-Fi network. Pair again.",
+        _ => direct
+            ? "Session closed. Select Pair for a fresh QR code and approval."
+            : "Session closed. Enter the PFX password again for a new QR and fresh approval."
+    };
 
     static X509Certificate2 LoadIdentity(string file, string? secret, string host)
     {
@@ -571,6 +627,8 @@ public sealed class HostWindow : Window
         ShowPair("https://fixture.invalid:8443", "synthetic-only");
         Confirm("Example phone", "123456");
         if (allow.IsEnabled) throw new InvalidOperationException();
+        Phase("Connected", "Live", 0);
+        if (!openEnded || !stop.IsVisible) throw new InvalidOperationException();
         Connected("Example phone");
         if (!stop.IsVisible) throw new InvalidOperationException();
         if (stop.Content as string != "Disconnect") throw new InvalidOperationException();

@@ -25,8 +25,13 @@ class RemoteClient(
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Offline())
     val state: StateFlow<SessionState> = _state.asStateFlow()
+    @Volatile var lastDisconnectReason: String = ""
+        private set
 
     private val lock = Any()
+    private var epoch = 0L
+    private val receipts = Receipts()
+    private var watchdog: ScheduledFuture<*>? = null
     private val machine = ProtocolStateMachine()
     private val moveCoalescer = MoveCoalescer()
     private val scheduler = ScheduledThreadPoolExecutor(1) { r: Runnable ->
@@ -37,6 +42,8 @@ class RemoteClient(
     private var activeClient: OkHttpClient? = null
     private var activeSocket: WebSocket? = null
     private var heartbeatTask: ScheduledFuture<*>? = null
+    private var dragKeepaliveTask: ScheduledFuture<*>? = null
+    private var dragging: Boolean = false
     private var pairDeadlineTask: ScheduledFuture<*>? = null
 
     private val scroll = MoveCoalescer(maxPending = 5f, maxStep = 5)
@@ -57,6 +64,7 @@ class RemoteClient(
             .url(payload.wsUrl)
             .header("Host", payload.authority)
             .header("Origin", payload.origin)
+            .header("X-UR-Input", "live1")
             .build()
 
         machine.beginPairing()
@@ -137,21 +145,67 @@ class RemoteClient(
     }
 
     fun sendMove(dx: Int, dy: Int): Boolean =
-        sendCommandIfCapable("pointer", flushMoves = false) { seq -> WireProtocol.encodeMove(seq, dx, dy) }
+        sendCommandIfCapable("pointer", flushMoves = false, allowDuringDrag = true) { seq -> WireProtocol.encodeMove(seq, dx, dy) }
 
     fun sendClick(): Boolean =
-        sendCommandIfCapable("pointer", flushMoves = true) { seq -> WireProtocol.encodeClick(seq) }
+        sendCommandIfCapable("pointer", flushMoves = true, receipt = "click") { seq -> WireProtocol.encodeClick(seq) }
 
     fun sendScroll(delta: Int): Boolean =
         sendCommandIfCapable("pointer", flushMoves = true) { seq -> WireProtocol.encodeScroll(seq, delta) }
 
-    fun sendText(text: String): Boolean {
-        return try {
-            sendCommandIfCapable("text", flushMoves = true) { seq -> WireProtocol.encodeText(seq, text) }
-        } catch (e: IllegalArgumentException) {
-            setConnectedNotice(e.message ?: "Invalid text.")
+    fun live(expected: Long, op: String, value: String): Boolean = synchronized(lock) {
+        if (expected != epoch || "live1" !in machine.capabilities) return false
+        if (op == "drag" && value == "up" && !dragging) return true
+        val kind = if (op == "key" && value == "arm") "arm" else op
+        try {
+            val ok = sendCommandIfCapable("live1", true, kind) { WireProtocol.encodeLive(it, op, value) }
+            if (ok && op == "drag") {
+                setDragging(value == "down")
+            }
+            ok
+        } catch (_: IllegalArgumentException) {
+            setConnectedNotice("Edit not sent. Use short, plain text.")
             false
         }
+    }
+
+    private fun setDragging(active: Boolean) {
+        if (dragging == active) return
+        dragging = active
+        dragKeepaliveTask?.cancel(false)
+        dragKeepaliveTask = null
+        val ws = activeSocket ?: return
+        if (active && machine.phase == ProtocolStateMachine.Phase.CONNECTED) {
+            // Host enforces a 3-second dead-man watchdog while a drag button is held.
+            // Send lightweight status frames every 1s during active drag so pausing never aborts the session.
+            dragKeepaliveTask = scheduler.scheduleAtFixedRate(
+                { sendStatusHeartbeat(ws) },
+                1, 1, TimeUnit.SECONDS
+            )
+        }
+    }
+
+    private fun releaseDragBeforeOtherCommand(): Boolean {
+        if (!dragging) return true
+        val ws = activeSocket ?: return false
+        val json = machine.nextCommand { WireProtocol.encodeLive(it, "drag", "up") }
+        val frameBytes = json.toByteArray(StandardCharsets.UTF_8).size
+        if (ws.queueSize() + frameBytes > WireProtocol.MAX_OUTBOUND_QUEUE_BYTES) {
+            disconnectInternal("The connection is too slow. Pair again.")
+            return false
+        }
+        try {
+            receipts.record(machine.sequence, "drag", now())
+        } catch (_: IllegalArgumentException) {
+            disconnectInternal("Too many unconfirmed actions. Check your computer before you pair again.")
+            return false
+        }
+        if (!ws.send(json)) {
+            disconnectInternal("Connection interrupted. Pair again.")
+            return false
+        }
+        setDragging(false)
+        return true
     }
 
     fun sendMedia(action: String): Boolean =
@@ -175,18 +229,36 @@ class RemoteClient(
         scheduler.shutdownNow()
     }
 
-    private fun sendCommandIfCapable(cap: String, flushMoves: Boolean, builder: (Int) -> String): Boolean {
+    private fun sendCommandIfCapable(
+        cap: String,
+        flushMoves: Boolean,
+        receipt: String? = null,
+        allowDuringDrag: Boolean = false,
+        builder: (Int) -> String
+    ): Boolean {
         synchronized(lock) {
             val ws = activeSocket ?: return false
             if (machine.phase != ProtocolStateMachine.Phase.CONNECTED || cap !in machine.capabilities) {
                 return false
             }
             if (flushMoves && !flushPendingMoves()) return false
+            if (dragging && !allowDuringDrag && receipt != "drag") {
+                if (!releaseDragBeforeOtherCommand()) return false
+            }
             val json = machine.nextCommand(builder)
             val frameBytes = json.toByteArray(StandardCharsets.UTF_8).size
             if (ws.queueSize() + frameBytes > WireProtocol.MAX_OUTBOUND_QUEUE_BYTES) {
                 disconnectInternal("The connection is too slow. Pair again.")
                 return false
+            }
+            if (receipt != null && "live1" in machine.capabilities) {
+                try {
+                    receipts.record(machine.sequence, receipt, now())
+                } catch (_: IllegalArgumentException) {
+                    disconnectInternal("Too many unconfirmed actions. Check your computer before you pair again.")
+                    return false
+                }
+                if (receipt in setOf("text", "arm", "key")) keyboard("Waiting for computer…")
             }
             val sent = ws.send(json)
             if (!sent) {
@@ -214,6 +286,11 @@ class RemoteClient(
         }
     }
 
+    private fun keyboard(message: String) {
+        val current = _state.value as? SessionState.Connected ?: return
+        _state.value = current.copy(keyboard = message)
+    }
+
     private fun setConnectedNotice(notice: String) {
         val current = _state.value
         if (current is SessionState.Connected) {
@@ -222,6 +299,12 @@ class RemoteClient(
     }
 
     private fun disconnectInternal(message: String, graceful: Boolean = false) {
+        receipts.reset()
+        watchdog?.cancel(false)
+        watchdog = null
+        dragKeepaliveTask?.cancel(false)
+        dragKeepaliveTask = null
+        dragging = false
         heartbeatTask?.cancel(false)
         heartbeatTask = null
         pairDeadlineTask?.cancel(false)
@@ -244,6 +327,22 @@ class RemoteClient(
         } catch (_: Exception) {
         }
         _state.value = SessionState.Offline(message)
+        if (message.isNotEmpty() && message != "Starting a new session." && message != "Closed.") {
+            lastDisconnectReason = message
+        }
+    }
+
+    private fun describeHostCloseReason(raw: String): String = when (raw) {
+        "client-bye" -> "Session ended cleanly."
+        "session-expired" -> "Session duration ended on your computer. Pair again for a new session."
+        "owner-revoked" -> "Computer stopped access (window closed, locked, or Wi-Fi changed). Pair again."
+        "drag-timeout" -> "Host released a paused drag after 3 seconds without signal (drag-timeout)."
+        "idle-timeout" -> "No signal reached your computer for 20 seconds (idle-timeout)."
+        "rate-limit" -> "Input limit reached on your computer (rate-limit). Pair again."
+        "invalid-frame" -> "Computer rejected an unexpected message (invalid-frame)."
+        "input-error" -> "Windows blocked desktop input (elevated window or lock screen)."
+        "socket-closed" -> "Connection closed by your computer or Wi-Fi network (socket-closed)."
+        else -> "Session ended. Pair again with a fresh QR code."
     }
 
     private inner class Listener(
@@ -289,7 +388,15 @@ class RemoteClient(
                             pairDeadlineTask?.cancel(false)
                             pairDeadlineTask = null
                             lastStatusAt.set(clockMillis())
+                            epoch++
+                            watchdog = scheduler.scheduleWithFixedDelay({
+                                synchronized(lock) {
+                                    if (webSocket === activeSocket && receipts.expired(now()))
+                                        disconnectInternal("Input unconfirmed. Check your computer. Nothing will be retried.")
+                                }
+                            }, 1, 1, TimeUnit.SECONDS)
                             _state.value = SessionState.Connected(
+                                epoch = epoch,
                                 platform = msg.platform,
                                 capabilities = msg.capabilities,
                                 secondsLeft = msg.seconds,
@@ -305,6 +412,17 @@ class RemoteClient(
                             val current = _state.value
                             if (current is SessionState.Connected) {
                                 _state.value = current.copy(secondsLeft = msg.seconds)
+                            }
+                        }
+                        is ServerMessage.Receipt -> {
+                            val type = receipts.take(msg.sequence)
+                            if (!msg.accepted) {
+                                // Focus changed or no editable field selected: disarm typing ONLY.
+                                // Never kill the entire remote session on a harmless focus check.
+                                keyboard("Select a text field on your computer, then tap here.")
+                                setConnectedNotice("Typing paused: click a text field on your computer first.")
+                            } else if (type in setOf("text", "arm", "key")) {
+                                keyboard(if (type == "arm") "Ready to type" else "Input confirmed")
                             }
                         }
                         is ServerMessage.Slow -> {
@@ -330,7 +448,7 @@ class RemoteClient(
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             synchronized(lock) {
                 if (activeSocket === webSocket) {
-                    disconnectInternal("Session ended. Pair again with a fresh QR code.")
+                    disconnectInternal(describeHostCloseReason(reason))
                 }
             }
         }
@@ -338,7 +456,7 @@ class RemoteClient(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             synchronized(lock) {
                 if (activeSocket === webSocket) {
-                    disconnectInternal("Session ended. Pair again with a fresh QR code.")
+                    disconnectInternal(describeHostCloseReason(reason))
                 }
             }
         }
@@ -352,7 +470,7 @@ class RemoteClient(
                         t is javax.net.ssl.SSLException ->
                             "Cannot verify this computer (TLS). Scan a new code. Never ignore a security warning."
                         else ->
-                            "Connection ended. Check same private Wi-Fi and start pairing again on your desktop."
+                            "Connection ended (${t.javaClass.simpleName}). Check same private Wi-Fi and start pairing again on your desktop."
                     }
                     disconnectInternal(reason)
                 }
