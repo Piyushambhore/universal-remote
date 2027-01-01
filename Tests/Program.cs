@@ -695,6 +695,8 @@ static async Task RunV095KeepAwakeAndCaptureRegression()
             var fr = await vws.ReceiveAsync(fbuf.AsMemory(), stop.Token);
             if (fr.MessageType != System.Net.WebSockets.WebSocketMessageType.Close || vws.CloseStatusDescription != "capture-unavailable")
                 throw new Exception($"Expected capture-unavailable close, got {fr.MessageType} / {vws.CloseStatusDescription}");
+            if (vws.State == System.Net.WebSockets.WebSocketState.CloseReceived)
+                await vws.CloseOutputAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "ack", stop.Token);
         }
         if (lastStats == null || lastStats.Streaming || lastStats.Reason != "capture-unavailable")
             throw new Exception("Expected capture-unavailable stats notification");

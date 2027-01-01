@@ -466,6 +466,13 @@ public sealed class VideoSession(
                 {
                     using var closeT = new CancellationTokenSource(TimeSpan.FromSeconds(1));
                     await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, closeT.Token);
+                    // Drain briefly so an immediate socket.Abort() does not send TCP RST before the peer reads the close reason.
+                    var drain = new byte[64];
+                    while (socket.State == WebSocketState.CloseSent && !closeT.IsCancellationRequested)
+                    {
+                        var r = await socket.ReceiveAsync(drain.AsMemory(), closeT.Token);
+                        if (r.MessageType == WebSocketMessageType.Close) break;
+                    }
                 }
                 catch { }
             }

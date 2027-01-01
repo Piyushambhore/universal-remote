@@ -286,8 +286,14 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
         if (ws.State is not (WebSocketState.Open or WebSocketState.CloseReceived)) return;
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
             await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, cts.Token);
+            var drain = new byte[64];
+            while (ws.State == WebSocketState.CloseSent && !cts.IsCancellationRequested)
+            {
+                var r = await ws.ReceiveAsync(drain.AsMemory(), cts.Token);
+                if (r.MessageType == WebSocketMessageType.Close) break;
+            }
         }
         catch { /* Best effort only; socket.Abort() runs next. */ }
     }
