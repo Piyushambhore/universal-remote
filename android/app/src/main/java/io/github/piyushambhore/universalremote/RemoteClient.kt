@@ -173,6 +173,9 @@ class RemoteClient(
     fun sendClick(): Boolean =
         sendCommandIfCapable("pointer", flushMoves = true, receipt = "click") { seq -> WireProtocol.encodeClick(seq) }
 
+    fun sendRightClick(): Boolean =
+        sendCommandIfCapable("pointer", flushMoves = true, receipt = "rclick") { seq -> WireProtocol.encodeRightClick(seq) }
+
     fun sendScroll(delta: Int): Boolean =
         sendCommandIfCapable("pointer", flushMoves = true) { seq -> WireProtocol.encodeScroll(seq, delta) }
 

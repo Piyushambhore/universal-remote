@@ -164,7 +164,7 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                         await Send(socket, new object[] { 1, "focus", seq }, stop.Token);
                         continue;
                     }
-                    if (cmd.Op is "key" or "text" or "drag" or "click")
+                    if (cmd.Op is "key" or "text" or "drag" or "click" or "rclick")
                         await Send(socket, new object[] { 1, "ack", seq }, stop.Token);
                 }
             }

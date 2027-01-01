@@ -57,6 +57,7 @@ public static class Wire
         else if (r.ValueTextEquals("abs"u8)) command = new("abs", Range(ref r, 0, Monitors.NormMax), Range(ref r, 0, Monitors.NormMax));
         else if (r.ValueTextEquals("scroll"u8)) command = new("scroll", Number(ref r, 5));
         else if (r.ValueTextEquals("click"u8)) command = new("click");
+        else if (r.ValueTextEquals("rclick"u8)) command = new("rclick");
         else if (r.ValueTextEquals("status"u8)) command = new("status");
         else if (r.ValueTextEquals("bye"u8)) command = new("bye");
         else

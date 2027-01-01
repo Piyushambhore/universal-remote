@@ -76,6 +76,11 @@ object WireProtocol {
         return checkSize(JSONArray().put(VERSION).put(sequence).put("click").toString())
     }
 
+    fun encodeRightClick(sequence: Int): String {
+        require(sequence >= 1) { "Invalid sequence." }
+        return checkSize(JSONArray().put(VERSION).put(sequence).put("rclick").toString())
+    }
+
     fun encodeScroll(sequence: Int, delta: Int): String {
         require(sequence >= 1) { "Invalid sequence." }
         val clamped = delta.coerceIn(-5, 5)

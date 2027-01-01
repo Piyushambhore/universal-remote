@@ -228,6 +228,8 @@ static async Task RunRemoteDesktopProtocolAndVideoRegression()
         throw new Exception("Valid desktop start rejected");
     if (Wire.ReadCommand("[1,1,\"key\",\"esc\"]"u8.ToArray(), 1) != new Command("key", Value: "esc"))
         throw new Exception("Valid esc key rejected");
+    if (Wire.ReadCommand("[1,1,\"rclick\"]"u8.ToArray(), 1) != new Command("rclick"))
+        throw new Exception("Valid rclick rejected");
     foreach (var bad in new[] { "[1,1,\"abs\",-1,0]", "[1,1,\"abs\",10001,0]", "[1,1,\"desktop\",\"evil\"]" })
     {
         try { Wire.ReadCommand(Encoding.UTF8.GetBytes(bad), 1); throw new Exception("Accepted " + bad); }

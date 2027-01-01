@@ -7,31 +7,33 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -67,12 +70,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -84,28 +95,39 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 
-// OLED charcoal + restrained cobalt palette (no gradients, crisp contrast).
-private val OledCanvas = Color(0xFF090A0D)
-private val SurfaceCard = Color(0xFF12141A)
-private val SurfaceRecessed = Color(0xFF0D0F14)
-private val SurfaceControl = Color(0xFF1A1D26)
-private val Hairline = Color(0xFF242834)
-private val GridDot = Color(0xFF282D3B)
-private val Cobalt = Color(0xFF2563EB)
-private val CobaltBright = Color(0xFF3B82F6)
-private val CobaltTint = Color(0xFF111C33)
-private val LiveGreen = Color(0xFF22C55E)
+// Matte near-black graphite palette matching Universal_Remote_Device_Hub.png.
+private val HubCanvas = Color(0xFF0F1116)
+private val CardSurface = Color(0xFF1F222A)
+private val CardBorder = Color(0xFF333946)
+private val PlaceholderSurface = Color(0xFF161920)
+private val SheetSurface = Color(0xFF21252E)
+private val SheetBorder = Color(0xFF4B5263)
+private val ControlSurface = Color(0xFF2B303C)
+private val ControlBorder = Color(0xFF434A59)
+private val TrackpadSurface = Color(0xFF2A2F3A)
+private val FloatingGlass = Color(0xD920252E)
+private val FloatingBorder = Color(0x52FFFFFF)
+private val SlateAccent = Color(0xFF425675)
+private val SlateActive = Color(0xFF3B4D6B)
+private val ActiveBlue = Color(0xFF6E8ADB)
+private val LiveGreen = Color(0xFF34D399)
 private val VerifyAmber = Color(0xFFF59E0B)
-private val TextPrimary = Color(0xFFF5F7FA)
-private val TextSecondary = Color(0xFF9CA3AF)
-private val TextTertiary = Color(0xFF6B7280)
+private val OfflineGrey = Color(0xFF6B7280)
+private val DangerRed = Color(0xFFD6453A)
+private val DangerSurface = Color(0xFF2A1517)
 private val DangerText = Color(0xFFF87171)
-private val DangerSurface = Color(0xFF231215)
-private val DangerBorder = Color(0xFF4C1D24)
+private val TextPrimary = Color(0xFFF3F5F8)
+private val TextSecondary = Color(0xFFA2AAB8)
+private val TextTertiary = Color(0xFF727A8A)
+private val HandleGrey = Color(0xFF6D7484)
+
+private enum class SheetTab { TRACKPAD, KEYBOARD, MEDIA, PRESENT, DESKTOP }
 
 class MainActivity : ComponentActivity() {
     private val remoteClient = RemoteClient()
@@ -117,15 +139,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = OledCanvas,
-                    surface = SurfaceCard,
-                    primary = Cobalt,
+                    background = HubCanvas,
+                    surface = CardSurface,
+                    primary = SlateAccent,
                     onPrimary = Color.White,
                     onBackground = TextPrimary,
                     onSurface = TextPrimary
                 )
             ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = OledCanvas) {
+                Surface(modifier = Modifier.fillMaxSize(), color = HubCanvas) {
                     UniversalRemoteApp(remoteClient)
                 }
             }
@@ -150,21 +172,25 @@ private fun UniversalRemoteApp(client: RemoteClient) {
     val state by client.state.collectAsState()
     val videoState by client.videoState.collectAsState()
     val sessionEpoch = (state as? SessionState.Connected)?.epoch ?: -1
+
     var scanning by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf("") }
     var deviceLabel by remember { mutableStateOf("Android phone") }
+    var sheetExpanded by remember { mutableStateOf(false) }
+    var sheetTab by remember { mutableStateOf(SheetTab.TRACKPAD) }
+    var showSettings by remember { mutableStateOf(false) }
+    var desktopFullscreen by remember { mutableStateOf(false) }
 
-    // Keep the phone screen awake only while actively connected so auto-lock
-    // does not trigger onStop() and silently terminate an active session.
     val isConnected = state is SessionState.Connected
     DisposableEffect(activity, isConnected) {
-        if (isConnected) {
-            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (isConnected) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
+    LaunchedEffect(state) {
+        if (state !is SessionState.Connected) {
+            desktopFullscreen = false
         }
     }
 
@@ -175,11 +201,34 @@ private fun UniversalRemoteApp(client: RemoteClient) {
             localError = ""
             scanning = true
         } else {
-            localError = "Camera permission is off. Enable it in Settings or use manual pairing below."
+            localError = "Camera permission is off. Enable it in Settings or use manual pairing."
+        }
+    }
+
+    fun startQrScan() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            localError = ""
+            scanning = true
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun toggleOrientation() {
+        val current = activity?.resources?.configuration?.orientation
+        activity?.requestedOrientation = if (current == Configuration.ORIENTATION_LANDSCAPE) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
     }
 
     if (scanning && state is SessionState.Offline) {
+        BackHandler { scanning = false }
         QrScannerScreen(
             onQrScanned = { raw ->
                 scanning = false
@@ -196,262 +245,418 @@ private fun UniversalRemoteApp(client: RemoteClient) {
         return
     }
 
-    UniversalRemoteScreen(
-        state = state,
-        videoState = videoState,
-        deviceLabel = deviceLabel,
-        onDeviceLabelChange = { deviceLabel = it.take(24) },
-        notice = localError.ifEmpty { (state as? SessionState.Offline)?.notice.orEmpty() },
-        onScanClick = {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.CAMERA
-            ) == PackageManager.PERMISSION_GRANTED
-            if (granted) {
-                localError = ""
-                scanning = true
-            } else {
-                permissionLauncher.launch(Manifest.permission.CAMERA)
-            }
-        },
-        onManualConnect = { endpoint, spki, cert, ticket ->
-            try {
-                val payload = PairPayload.fromManual(endpoint, spki, cert, ticket)
-                localError = ""
-                client.connect(payload, deviceLabel)
-                true
-            } catch (e: IllegalArgumentException) {
-                localError = e.message ?: "Invalid pairing details."
-                false
-            }
-        },
-        onDisconnect = { msg -> client.disconnect(msg) },
-        onMoveSample = { dx, dy, sens -> client.onMoveSample(dx, dy, sens) },
-        onFlushMoves = { client.flushPendingMoves() },
-        onCancelMotion = { client.cancelMotion() },
-        onClick = { client.sendClick() },
-        onScrollStep = { delta -> client.sendScroll(delta) },
-        onScrollSample = { delta -> client.onScrollSample(delta) },
-        onLive = { op, value -> client.live(sessionEpoch, op, value) },
-        onMedia = { act -> client.sendMedia(act) },
-        onCalculator = { client.launchCalculator() },
-        onStartDesktop = { client.startDesktopView() },
-        onStopDesktop = { client.stopDesktopView() },
-        onAbsMove = { nx, ny -> client.sendAbs(nx, ny) },
-        onTapAt = { nx, ny -> client.tapAt(nx, ny) },
-        onDragStartAt = { nx, ny -> client.dragStartAt(sessionEpoch, nx, ny) },
-        onToggleOrientation = {
-            val current = activity?.resources?.configuration?.orientation
-            activity?.requestedOrientation = if (current == Configuration.ORIENTATION_LANDSCAPE) {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            }
+    val connected = state as? SessionState.Connected
+    if (desktopFullscreen && connected != null && "desktop1" in connected.capabilities) {
+        BackHandler {
+            client.stopDesktopView()
+            desktopFullscreen = false
         }
-    )
-}
+        LaunchedEffect(connected.epoch) {
+            client.startDesktopView()
+        }
+        LiveDesktopScreen(
+            state = connected,
+            videoState = videoState,
+            onBackToHub = {
+                client.stopDesktopView()
+                desktopFullscreen = false
+            },
+            onOpenTrackpad = {
+                client.stopDesktopView()
+                desktopFullscreen = false
+                sheetTab = SheetTab.TRACKPAD
+                sheetExpanded = true
+            },
+            onRetryStream = { client.startDesktopView() },
+            onDisconnect = {
+                desktopFullscreen = false
+                sheetExpanded = false
+                client.disconnect("Disconnected.")
+            },
+            onAbsMove = { nx, ny -> client.sendAbs(nx, ny) },
+            onTapAt = { nx, ny -> client.tapAt(nx, ny) },
+            onDragStartAt = { nx, ny -> client.dragStartAt(sessionEpoch, nx, ny) },
+            onScrollStep = { d -> client.sendScroll(d) },
+            onLive = { op, v -> client.live(sessionEpoch, op, v) },
+            onToggleOrientation = { toggleOrientation() }
+        )
+        return
+    }
 
-@Composable
-internal fun UniversalRemoteScreen(
-    state: SessionState,
-    videoState: VideoUiState = VideoUiState(),
-    deviceLabel: String,
-    onDeviceLabelChange: (String) -> Unit,
-    notice: String,
-    onScanClick: () -> Unit,
-    onManualConnect: (String, String, String, String) -> Boolean,
-    onDisconnect: (String) -> Unit,
-    onMoveSample: (Float, Float, Float) -> Unit,
-    onFlushMoves: () -> Unit,
-    onCancelMotion: () -> Unit,
-    onClick: () -> Boolean,
-    onScrollStep: (Int) -> Boolean,
-    onScrollSample: (Float) -> Unit,
-    onLive: (String, String) -> Boolean,
-    onMedia: (String) -> Boolean,
-    onCalculator: () -> Boolean,
-    onStartDesktop: () -> Boolean = { false },
-    onStopDesktop: () -> Boolean = { false },
-    onAbsMove: (Int, Int) -> Boolean = { _, _ -> false },
-    onTapAt: (Int, Int) -> Boolean = { _, _ -> false },
-    onDragStartAt: (Int, Int) -> Boolean = { _, _ -> false },
-    onToggleOrientation: () -> Unit = {}
-) {
-    Column(
+    BackHandler(enabled = sheetExpanded || showSettings) {
+        if (showSettings) showSettings = false
+        else if (sheetExpanded) sheetExpanded = false
+    }
+
+    val effectiveNotice = localError.ifEmpty { (state as? SessionState.Offline)?.notice.orEmpty() }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(OledCanvas)
+            .background(HubCanvas)
             .safeDrawingPadding()
             .imePadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        when (state) {
-            is SessionState.Offline -> OfflineView(
-                deviceLabel = deviceLabel,
-                onDeviceLabelChange = onDeviceLabelChange,
-                notice = notice,
-                onScanClick = onScanClick,
-                onManualConnect = onManualConnect
-            )
-            is SessionState.Pairing -> PairingView(
-                origin = state.origin,
-                fingerprint = state.shortFingerprint,
-                onCancel = { onDisconnect("Pairing cancelled.") }
-            )
-            is SessionState.Verify -> VerifyView(
-                digits = state.digits,
-                origin = state.origin,
-                fingerprint = state.shortFingerprint,
-                onCancel = { onDisconnect("Approval cancelled.") }
-            )
-            is SessionState.Connected -> ConnectedView(
-                state = state,
-                videoState = videoState,
-                onDisconnect = { onDisconnect("Disconnected.") },
-                onMoveSample = onMoveSample,
-                onFlushMoves = onFlushMoves,
-                onCancelMotion = onCancelMotion,
-                onClick = onClick,
-                onScrollStep = onScrollStep,
-                onScrollSample = onScrollSample,
-                onLive = onLive,
-                onMedia = onMedia,
-                onCalculator = onCalculator,
-                onStartDesktop = onStartDesktop,
-                onStopDesktop = onStopDesktop,
-                onAbsMove = onAbsMove,
-                onTapAt = onTapAt,
-                onDragStartAt = onDragStartAt,
-                onToggleOrientation = onToggleOrientation
-            )
-        }
-    }
-}
+        // Screen 1: Device hub
+        DeviceHubView(
+            state = state,
+            videoState = videoState,
+            notice = effectiveNotice,
+            onSettingsClick = { showSettings = true },
+            onAddClick = {
+                if (state is SessionState.Offline) startQrScan()
+                else showSettings = true
+            },
+            onOpenDesktop = {
+                when {
+                    connected != null && "desktop1" in connected.capabilities -> {
+                        sheetExpanded = false
+                        desktopFullscreen = true
+                    }
+                    connected != null -> {
+                        sheetTab = SheetTab.TRACKPAD
+                        sheetExpanded = true
+                    }
+                    state is SessionState.Offline -> startQrScan()
+                }
+            },
+            onCancelPairing = { client.disconnect("Pairing cancelled.") },
+            onExpandController = { tab ->
+                sheetTab = tab
+                sheetExpanded = true
+            }
+        )
 
-@Composable
-private fun StatusPill(label: String, dotColor: Color, textColor: Color = TextSecondary) {
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(SurfaceCard)
-            .border(1.dp, Hairline, CircleShape)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-        Text(label, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
-
-@Composable
-private fun OfflineView(
-    deviceLabel: String,
-    onDeviceLabelChange: (String) -> Unit,
-    notice: String,
-    onScanClick: () -> Unit,
-    onManualConnect: (String, String, String, String) -> Boolean
-) {
-    var showOptions by remember { mutableStateOf(false) }
-    var endpoint by remember { mutableStateOf("") }
-    var spki by remember { mutableStateOf("") }
-    var cert by remember { mutableStateOf("") }
-    var ticket by remember { mutableStateOf("") }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Subtle scrim when sheet or settings is open.
+        AnimatedVisibility(
+            visible = sheetExpanded || showSettings,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(120))
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_brand),
-                contentDescription = "Universal Remote logo",
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "Universal Remote",
-                color = TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            StatusPill("Not connected", TextTertiary)
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Minimal geometric pairing mark (no gradients, calm hardware aesthetic).
             Box(
                 modifier = Modifier
-                    .size(68.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(CobaltTint)
-                    .border(1.dp, CobaltBright.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .background(Color(0x9908090C))
+                    .clickable(role = Role.Button) {
+                        sheetExpanded = false
+                        showSettings = false
+                    }
+            )
+        }
+
+        // Screen 2: Expanded controller bottom sheet
+        AnimatedVisibility(
+            visible = sheetExpanded && !showSettings,
+            enter = slideInVertically(tween(180)) { it / 2 } + fadeIn(tween(140)),
+            exit = slideOutVertically(tween(150)) { it / 2 } + fadeOut(tween(120)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            ExpandedControllerSheet(
+                state = state,
+                tab = sheetTab,
+                onSelectTab = { next ->
+                    if (next == SheetTab.DESKTOP) {
+                        if (connected != null && "desktop1" in connected.capabilities) {
+                            sheetExpanded = false
+                            desktopFullscreen = true
+                        } else if (connected != null) {
+                            localError = "Enable Allow Remote Desktop on your PC before pairing."
+                            sheetExpanded = false
+                        } else {
+                            sheetExpanded = false
+                            startQrScan()
+                        }
+                    } else {
+                        sheetTab = if (sheetTab == next) SheetTab.TRACKPAD else next
+                    }
+                },
+                onCollapse = { sheetExpanded = false },
+                onScanClick = {
+                    sheetExpanded = false
+                    startQrScan()
+                },
+                onDisconnect = {
+                    sheetExpanded = false
+                    client.disconnect("Disconnected.")
+                },
+                onMoveSample = { dx, dy, sens -> client.onMoveSample(dx, dy, sens) },
+                onFlushMoves = { client.flushPendingMoves() },
+                onCancelMotion = { client.cancelMotion() },
+                onLeftClick = { client.sendClick() },
+                onRightClick = { client.sendRightClick() },
+                onScrollSample = { d -> client.onScrollSample(d) },
+                onLive = { op, v -> client.live(sessionEpoch, op, v) },
+                onMedia = { act -> client.sendMedia(act) },
+                onCalculator = { client.launchCalculator() }
+            )
+        }
+
+        // Tucked Settings / Manual Pairing sheet (no IPs, ports, or keys in default UI).
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = slideInVertically(tween(160)) { it / 2 } + fadeIn(tween(120)),
+            exit = slideOutVertically(tween(140)) { it / 2 } + fadeOut(tween(120)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            SettingsSheet(
+                state = state,
+                deviceLabel = deviceLabel,
+                onDeviceLabelChange = { deviceLabel = it.take(24) },
+                lastNotice = client.lastDisconnectReason,
+                onManualConnect = { endpoint, spki, cert, ticket ->
+                    try {
+                        val payload = PairPayload.fromManual(endpoint, spki, cert, ticket)
+                        localError = ""
+                        showSettings = false
+                        client.connect(payload, deviceLabel)
+                        true
+                    } catch (e: IllegalArgumentException) {
+                        localError = e.message ?: "Invalid pairing details."
+                        false
+                    }
+                },
+                onDisconnect = {
+                    showSettings = false
+                    client.disconnect("Disconnected.")
+                },
+                onClose = { showSettings = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceHubView(
+    state: SessionState,
+    videoState: VideoUiState,
+    notice: String,
+    onSettingsClick: () -> Unit,
+    onAddClick: () -> Unit,
+    onOpenDesktop: () -> Unit,
+    onCancelPairing: () -> Unit,
+    onExpandController: (SheetTab) -> Unit
+) {
+    val connected = state as? SessionState.Connected
+    val hasDesktop = connected != null && "desktop1" in connected.capabilities
+    val dotColor = when (state) {
+        is SessionState.Connected -> LiveGreen
+        is SessionState.Pairing, is SessionState.Verify -> VerifyAmber
+        is SessionState.Offline -> OfflineGrey
+    }
+    val deviceName = when (state) {
+        is SessionState.Connected -> if (state.platform.isNotBlank()) state.platform else "My PC"
+        else -> "My PC"
+    }
+    val statusText = when (state) {
+        is SessionState.Connected -> "Connected"
+        is SessionState.Pairing -> "Verifying…"
+        is SessionState.Verify -> "Approval needed"
+        is SessionState.Offline -> "Offline"
+    }
+    val subStatus = when (state) {
+        is SessionState.Connected -> {
+            val t = if (state.secondsLeft == 0) "Until disconnect" else "%d:%02d left".format(state.secondsLeft / 60, state.secondsLeft % 60)
+            if (hasDesktop) "Remote Desktop ready · $t" else "Controller ready · $t"
+        }
+        is SessionState.Pairing -> "Checking pinned identity"
+        is SessionState.Verify -> "Enter 6-digit code on your PC"
+        is SessionState.Offline -> "Scan desktop QR to pair"
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Spacer(Modifier.height(4.dp))
+            // Top bar: Universal Remote + Settings gear
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Canvas(modifier = Modifier.size(28.dp)) {
-                    val s = size.minDimension
-                    val stroke = 2.6.dp.toPx()
-                    val len = s * 0.28f
-                    // Four crisp QR viewfinder corners.
-                    drawLine(CobaltBright, Offset(0f, 0f), Offset(len, 0f), stroke)
-                    drawLine(CobaltBright, Offset(0f, 0f), Offset(0f, len), stroke)
-                    drawLine(CobaltBright, Offset(s, 0f), Offset(s - len, 0f), stroke)
-                    drawLine(CobaltBright, Offset(s, 0f), Offset(s, len), stroke)
-                    drawLine(CobaltBright, Offset(0f, s), Offset(len, s), stroke)
-                    drawLine(CobaltBright, Offset(0f, s), Offset(0f, s - len), stroke)
-                    drawLine(CobaltBright, Offset(s, s), Offset(s - len, s), stroke)
-                    drawLine(CobaltBright, Offset(s, s), Offset(s, s - len), stroke)
-                    drawCircle(CobaltBright, radius = s * 0.10f, center = Offset(s / 2f, s / 2f))
+                Text(
+                    "Universal Remote",
+                    color = TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onSettingsClick)
+                        .semantics { contentDescription = "Settings and manual pairing" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    GearIcon(TextSecondary, 22.dp)
                 }
             }
 
-            Text(
-                text = "Ready to connect",
-                color = TextPrimary,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
-                modifier = Modifier.semantics { heading() }
-            )
-            Text(
-                text = "Open Universal Remote on your computer over the same Wi-Fi, then scan its QR code.",
-                color = TextSecondary,
-                fontSize = 15.sp,
-                lineHeight = 22.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
+            // Section header: Devices + circular + button
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "Devices",
+                    color = TextPrimary,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp
+                )
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(ControlSurface)
+                        .border(1.dp, ControlBorder, CircleShape)
+                        .clickable(role = Role.Button, onClick = onAddClick)
+                        .semantics { contentDescription = "Pair a computer with QR code" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlusIcon(TextPrimary, 20.dp)
+                }
+            }
 
-            Spacer(Modifier.height(4.dp))
-
-            Button(
-                onClick = onScanClick,
+            // Primary Device tile (matches reference card layout)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
-                    .semantics { contentDescription = "Scan QR code to pair with your computer" },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Cobalt,
-                    contentColor = Color.White
-                )
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(CardSurface)
+                    .border(1.dp, CardBorder, RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text("Scan QR code", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onOpenDesktop() },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    LaptopIcon(TextPrimary, 40.dp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(deviceName, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                            Text(statusText, color = TextSecondary, fontSize = 13.5.sp)
+                        }
+                        Text(subStatus, color = TextTertiary, fontSize = 12.sp)
+                    }
+                    ChevronRightIcon(TextSecondary, 18.dp)
+                }
+
+                // Thumbnail: ONLY current authorized live stream, never a saved/fake screenshot!
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(PlaceholderSurface)
+                        .border(1.dp, Color(0xFF2B303B), RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button) { onOpenDesktop() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bmp = if (videoState.streaming) videoState.bitmap else null
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Live authorized PC preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MonitorIcon(TextTertiary, 28.dp)
+                            Text(
+                                text = when {
+                                    state is SessionState.Verify -> "Waiting for approval"
+                                    hasDesktop -> "Not streaming"
+                                    connected != null -> "Desktop view off on PC"
+                                    else -> "Not streaming"
+                                },
+                                color = TextTertiary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                if (state is SessionState.Verify) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(PlaceholderSurface)
+                            .border(1.dp, VerifyAmber.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .padding(vertical = 16.dp)
+                            .semantics { contentDescription = "Verification code ${state.digits.toCharArray().joinToString(" ")}" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            state.digits,
+                            color = TextPrimary,
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 8.sp,
+                            style = TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                        )
+                    }
+                    Button(
+                        onClick = onCancelPairing,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DangerSurface, contentColor = DangerText)
+                    ) {
+                        Text("Cancel pairing", fontWeight = FontWeight.SemiBold)
+                    }
+                } else if (state is SessionState.Pairing) {
+                    Button(
+                        onClick = onCancelPairing,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DangerSurface, contentColor = DangerText)
+                    ) {
+                        Text("Cancel", fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    Button(
+                        onClick = onOpenDesktop,
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SlateAccent, contentColor = Color.White)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MonitorIcon(Color.White, 18.dp)
+                            Text(
+                                text = when {
+                                    hasDesktop -> "Open desktop"
+                                    connected != null -> "Open controller"
+                                    else -> "Scan QR to connect"
+                                },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
             }
 
             if (notice.isNotEmpty()) {
@@ -460,776 +665,372 @@ private fun OfflineView(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(DangerSurface)
-                        .border(1.dp, DangerBorder, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                        .border(1.dp, Color(0xFF4C1D24), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Text(notice, color = DangerText, fontSize = 13.5.sp, lineHeight = 19.sp)
+                    Text(notice, color = DangerText, fontSize = 13.sp, lineHeight = 18.sp)
                 }
             }
+
+            Spacer(Modifier.height(12.dp))
         }
 
+        // Bottom floating controller capsule with drag handle
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(SurfaceCard)
-                    .border(1.dp, Hairline, RoundedCornerShape(14.dp))
-                    .clickable(role = Role.Button) { showOptions = !showOptions }
-                    .heightIn(min = 50.dp)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Options & manual pairing", color = TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(if (showOptions) "Hide" else "Open", color = CobaltBright, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            if (showOptions) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceCard)
-                        .border(1.dp, Hairline, RoundedCornerShape(14.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CleanField(deviceLabel, onDeviceLabelChange, "Device name (max 24 chars)")
-                    CleanField(endpoint, { endpoint = it }, "Host address (https://IP:8443)")
-                    CleanField(spki, { spki = it }, "SPKI SHA-256 pin")
-                    CleanField(cert, { cert = it }, "Certificate SHA-256 pin")
-                    CleanField(ticket, { ticket = it.take(22) }, "One-time pairing key", secret = true)
-                    Button(
-                        onClick = {
-                            if (onManualConnect(endpoint, spki, cert, ticket)) ticket = ""
-                        },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SurfaceControl, contentColor = TextPrimary)
-                    ) {
-                        Text("Connect manually", fontWeight = FontWeight.SemiBold)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp, top = 4.dp)
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { _, dragAmount ->
+                        if (dragAmount < -18f) onExpandController(SheetTab.TRACKPAD)
                     }
-                }
-            }
-
-            Text(
-                text = "Private Wi-Fi · Pinned TLS · v0.9.0",
-                color = TextTertiary,
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-            )
-            Text(
-                text = "Windows PC → Phone Remote Desktop (opt-in on unlocked PC), live keyboard, hold-to-drag, scroll & media.",
-                color = TextTertiary,
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun PairingView(origin: String, fingerprint: String, onCancel: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(SurfaceCard)
-                .border(1.dp, Hairline, RoundedCornerShape(20.dp))
-                .padding(24.dp),
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            StatusPill("Verifying identity", CobaltBright, CobaltBright)
-            Text("Connecting securely…", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text("Checking your computer's pinned TLS identity.", color = TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
-            DiagnosticsToggle(origin, fingerprint)
-            DangerButton("Cancel", onCancel)
-        }
-    }
-}
-
-@Composable
-private fun VerifyView(digits: String, origin: String, fingerprint: String, onCancel: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(SurfaceCard)
-                .border(1.dp, Hairline, RoundedCornerShape(22.dp))
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            StatusPill("Waiting for approval", VerifyAmber, VerifyAmber)
-            Text("Enter on your computer", color = TextPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "Type this 6-digit code in the visible desktop window within 45 seconds.",
-                color = TextSecondary,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center
-            )
             Box(
                 modifier = Modifier
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(HandleGrey)
+            )
+            Row(
+                modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(SurfaceRecessed)
-                    .border(1.dp, Hairline, RoundedCornerShape(16.dp))
-                    .padding(vertical = 24.dp)
-                    .semantics { contentDescription = "Verification code ${digits.toCharArray().joinToString(" ")}" },
-                contentAlignment = Alignment.Center
+                    .heightIn(min = 60.dp)
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(FloatingGlass)
+                    .border(1.dp, FloatingBorder, RoundedCornerShape(30.dp))
+                    .clickable(role = Role.Button) { onExpandController(SheetTab.TRACKPAD) }
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = digits,
-                    color = TextPrimary,
-                    fontSize = 44.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 8.sp,
-                    style = TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
-                )
+                MouseIcon(TextPrimary, 20.dp, highlight = 0)
+                Spacer(Modifier.width(12.dp))
+                Text("Controller", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) { onExpandController(SheetTab.KEYBOARD) }
+                        .semantics { contentDescription = "Open keyboard controller" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    KeyboardIcon(TextPrimary, 20.dp)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) { onExpandController(SheetTab.TRACKPAD) }
+                        .semantics { contentDescription = "Expand controller sheet" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    ChevronUpIcon(TextPrimary, 18.dp)
+                }
             }
-            DiagnosticsToggle(origin, fingerprint)
-            DangerButton("Cancel pairing", onCancel)
         }
     }
 }
 
 @Composable
-private fun ConnectedView(
-    state: SessionState.Connected,
-    videoState: VideoUiState,
+private fun ExpandedControllerSheet(
+    state: SessionState,
+    tab: SheetTab,
+    onSelectTab: (SheetTab) -> Unit,
+    onCollapse: () -> Unit,
+    onScanClick: () -> Unit,
     onDisconnect: () -> Unit,
     onMoveSample: (Float, Float, Float) -> Unit,
     onFlushMoves: () -> Unit,
     onCancelMotion: () -> Unit,
-    onClick: () -> Boolean,
-    onScrollStep: (Int) -> Boolean,
+    onLeftClick: () -> Boolean,
+    onRightClick: () -> Boolean,
     onScrollSample: (Float) -> Unit,
     onLive: (String, String) -> Boolean,
     onMedia: (String) -> Boolean,
-    onCalculator: () -> Boolean,
-    onStartDesktop: () -> Boolean,
-    onStopDesktop: () -> Boolean,
-    onAbsMove: (Int, Int) -> Boolean,
-    onTapAt: (Int, Int) -> Boolean,
-    onDragStartAt: (Int, Int) -> Boolean,
-    onToggleOrientation: () -> Unit
+    onCalculator: () -> Boolean
 ) {
-    val hasDesktop = "desktop1" in state.capabilities
-    var desktopMode by remember(state.epoch, hasDesktop) { mutableStateOf(hasDesktop) }
-    val config = LocalConfiguration.current
-    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var showMedia by remember { mutableStateOf(true) }
-    var showType by remember { mutableStateOf(false) }
-    val sensitivity = remember { mutableFloatStateOf(1.5f) }
-    val minutes = state.secondsLeft / 60
-    val seconds = state.secondsLeft % 60
-    val timerLabel = if (state.secondsLeft == 0) "Until disconnect" else "%d:%02d".format(minutes, seconds)
+    val connected = state as? SessionState.Connected
+    var sensitivity by remember { mutableFloatStateOf(1.5f) }
+    var padActive by remember { mutableStateOf(false) }
 
-    if (hasDesktop && desktopMode) {
-        androidx.compose.runtime.LaunchedEffect(state.epoch) {
-            onStartDesktop()
-        }
-        RemoteDesktopView(
-            state = state,
-            videoState = videoState,
-            timerLabel = timerLabel,
-            onSwitchToTrackpad = { onStopDesktop(); desktopMode = false },
-            onRetryStream = { onStartDesktop() },
-            onStopStream = { onStopDesktop() },
-            onDisconnect = onDisconnect,
-            onAbsMove = onAbsMove,
-            onTapAt = onTapAt,
-            onDragStartAt = onDragStartAt,
-            onScrollStep = onScrollStep,
-            onLive = onLive,
-            onToggleOrientation = onToggleOrientation
-        )
-        return
-    }
-
-    // Persistent compact connected header with always-visible Disconnect.
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(SheetSurface)
+            .border(1.dp, SheetBorder, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .clip(CircleShape)
-                .background(SurfaceCard)
-                .border(1.dp, Hairline, CircleShape)
-                .padding(horizontal = 13.dp, vertical = 9.dp)
-                .semantics { contentDescription = "Connected to ${state.platform}, $timerLabel remaining" },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LiveGreen))
-            Text(
-                state.platform,
-                color = TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                timerLabel,
-                color = TextSecondary,
-                fontSize = 13.sp,
-                style = TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
-            )
-        }
-
-        Button(
-            onClick = onDisconnect,
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .semantics { contentDescription = "Disconnect from ${state.platform}" },
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = DangerSurface,
-                contentColor = DangerText
-            ),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 0.dp)
-        ) {
-            Text("Disconnect", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-
-    val controlsContent: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if ("pointer" in state.capabilities) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = { onClick() },
-                        modifier = Modifier
-                            .weight(1.7f)
-                            .height(52.dp)
-                            .semantics { contentDescription = "Left click" },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White)
-                    ) {
-                        Text("Click", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    TactileButton("↑", "Scroll up", Modifier.weight(0.9f)) { onScrollStep(1) }
-                    TactileButton("↓", "Scroll down", Modifier.weight(0.9f)) { onScrollStep(-1) }
-                }
-            }
-
-            // Visible capability strip so implemented 0.9 features are immediately discoverable.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (hasDesktop) {
-                    TabChip("Desktop", false, Modifier) { desktopMode = true }
-                }
-                if ("live1" in state.capabilities) CapabilityBadge("Live keys")
-                if ("pointer" in state.capabilities) CapabilityBadge("Drag")
-                if ("pointer" in state.capabilities) CapabilityBadge("Scroll")
-                if ("media" in state.capabilities) CapabilityBadge("Media")
-                if ("calculator" in state.capabilities) CapabilityBadge("Calc")
-            }
-
-            // Cohesive secondary tool toggle bar (keeps default screen calm & uncluttered).
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(SurfaceCard)
-                    .border(1.dp, Hairline, RoundedCornerShape(13.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if ("media" in state.capabilities) {
-                    TabChip("Media", showMedia, Modifier.weight(1f)) {
-                        showMedia = true; showType = false
-                    }
-                }
-                if ("text" in state.capabilities) {
-                    TabChip("Type", showType, Modifier.weight(1f)) {
-                        showType = true; showMedia = false
-                    }
-                }
-                if ("pointer" in state.capabilities) {
-                    TabChip("Speed", !showMedia && !showType, Modifier.weight(1f)) {
-                        showMedia = false; showType = false
-                    }
-                }
-            }
-
-            if (showMedia && "media" in state.capabilities) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TactileButton("Play/Pause", "Play or pause media", Modifier.weight(1.35f)) { onMedia("toggle") }
-                    TactileButton("Vol −", "Volume down", Modifier.weight(1f)) { onMedia("down") }
-                    TactileButton("Vol +", "Volume up", Modifier.weight(1f)) { onMedia("up") }
-                    TactileButton("Mute", "Mute or unmute volume", Modifier.weight(1f)) { onMedia("mute") }
-                }
-            } else if (showType && "text" in state.capabilities) {
-                if ("live1" in state.capabilities) {
-                    androidx.compose.runtime.key(state.epoch) { KeyboardPanel(state, onLive) }
-                } else Text("Update the computer app to use live typing.", color = TextSecondary)
-            } else if ("pointer" in state.capabilities) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceCard)
-                        .border(1.dp, Hairline, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Pointer speed", color = TextSecondary, fontSize = 13.sp)
-                        Text(
-                            "%.1f×".format(sensitivity.floatValue),
-                            color = TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
-                        )
-                    }
-                    Slider(
-                        value = sensitivity.floatValue,
-                        onValueChange = { sensitivity.floatValue = it },
-                        valueRange = 0.5f..3.0f,
-                        modifier = Modifier.semantics { contentDescription = "Pointer speed multiplier" },
-                        colors = SliderDefaults.colors(
-                            thumbColor = CobaltBright,
-                            activeTrackColor = Cobalt,
-                            inactiveTrackColor = Hairline
-                        )
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if ("calculator" in state.capabilities) {
-                    TactileButton("Calculator", "Open Calculator on desktop", Modifier.weight(1f)) { onCalculator() }
-                }
-            }
-
-            if (state.notice.isNotEmpty()) {
-                Text(state.notice, color = DangerText, fontSize = 13.sp)
-            }
-
-            DiagnosticsToggle("", state.shortFingerprint)
-        }
-    }
-
-    if (isLandscape && "pointer" in state.capabilities) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            TrackpadRow(
-                modifier = Modifier.weight(1.45f).fillMaxHeight(),
-                sensitivity = sensitivity.floatValue,
-                onMoveSample = onMoveSample,
-                onFlushMoves = onFlushMoves,
-                onCancelMotion = onCancelMotion,
-                onClick = onClick,
-                onScrollSample = onScrollSample,
-                drag = if ("live1" in state.capabilities) { value -> onLive("drag", value) } else null
-            )
-            Column(
-                modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.Top
-            ) {
-                controlsContent()
-            }
-        }
-    } else {
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if ("pointer" in state.capabilities) {
-                val padHeight = (config.screenHeightDp * 0.44f).dp.coerceIn(260.dp, 460.dp)
-                TrackpadRow(
-                    modifier = Modifier.fillMaxWidth().height(padHeight),
-                    sensitivity = sensitivity.floatValue,
-                    onMoveSample = onMoveSample,
-                    onFlushMoves = onFlushMoves,
-                    onCancelMotion = onCancelMotion,
-                    onClick = onClick,
-                    onScrollSample = onScrollSample,
-                drag = if ("live1" in state.capabilities) { value -> onLive("drag", value) } else null
-                )
-            }
-            controlsContent()
-        }
-    }
-}
-
-@Composable
-private fun KeyboardPanel(state: SessionState.Connected, live: (String, String) -> Boolean) {
-    var editor by remember { mutableStateOf<LiveEditor?>(null) }
-    var issue by remember { mutableStateOf(false) }
-    var shift by remember { mutableStateOf(false) }
-    Text("Select a field on the computer. Tap below. Do not type passwords.", color = TextSecondary, fontSize = 13.sp)
-    Box(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-        .clip(RoundedCornerShape(14.dp)).background(SurfaceRecessed), contentAlignment = Alignment.Center) {
-        Text(if (issue) "Edit stopped. Tap to start again." else state.keyboard,
-            color = if (issue) DangerText else TextPrimary)
-        AndroidView(factory = { context ->
-            LiveEditor(context, { op, value ->
-                if (op == "key" && value == "arm") issue = false
-                live(op, value)
-            }, { issue = true }).also { editor = it }
-        }, modifier = Modifier.fillMaxWidth().height(54.dp))
-    }
-    val rows = listOf(
-        listOf("Esc" to "esc", "Backspace" to "backspace", "Enter" to "enter", "Tab" to "tab"),
-        listOf("Shift" to "shift", "←" to "left", "↑" to "up", "↓" to "down", "→" to "right"),
-        listOf("Copy" to "copy", "Paste" to "paste", "Undo" to "undo"),
-        listOf("Previous slide" to "previous", "Next slide" to "next")
-    )
-    for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for ((label, key) in row) {
-            TactileButton(if (key == "shift" && shift) "Shift ✓" else label, key,
-                Modifier.weight(if (key == "backspace" || key == "shift") 1.5f else 1f)) {
-                if (key == "shift") shift = !shift
-                else {
-                    val shifted = shift && key in listOf("tab", "left", "right", "up", "down")
-                    editor?.shortcut(if (shifted) "shift" + key.replaceFirstChar { it.uppercase() } else key)
-                    shift = false
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrackpadRow(
-    modifier: Modifier,
-    sensitivity: Float,
-    onMoveSample: (Float, Float, Float) -> Unit,
-    onFlushMoves: () -> Unit,
-    onCancelMotion: () -> Unit,
-    onClick: () -> Boolean,
-    onScrollSample: (Float) -> Unit,
-    drag: ((String) -> Boolean)?
-) {
-    var padActive by remember { mutableStateOf(false) }
-    var railActive by remember { mutableStateOf(false) }
-
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(22.dp))
-                .background(SurfaceRecessed)
-                .border(
-                    width = if (padActive) 1.5.dp else 1.dp,
-                    color = if (padActive) CobaltBright else Hairline,
-                    shape = RoundedCornerShape(22.dp)
-                )
-                .semantics { contentDescription = "Trackpad. Swipe to move, tap to click. Scroll with two fingers." }
-                .pointerInput(sensitivity, drag != null) {
-                    awaitEachGesture {
-                        val first = awaitFirstDown()
-                        first.consume()
-                        var scrolling = false
-                        var moved = false
-                        var held = false
-                        var done = false
-                        var previousTime = first.uptimeMillis
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.changes.any { it.isConsumed }) break
-                                val fingers = event.changes.filter { it.pressed }
-                                val lead = event.changes.first()
-                                val elapsed = lead.uptimeMillis - first.uptimeMillis
-                                if (fingers.size > 1) {
-                                    if (held) break
-                                    if (!scrolling) onFlushMoves()
-                                    scrolling = true
-                                    val dy = fingers.sumOf { (it.position.y - it.previousPosition.y).toDouble() }
-                                    onScrollSample(-dy.toFloat() / fingers.size / 22f)
-                                } else if (!scrolling) {
-                                    val delta = lead.position - lead.previousPosition
-                                    val travel = lead.position - first.position
-                                    val start = !moved && travel.getDistance() >= viewConfiguration.touchSlop
-                                    if (start) {
-                                        moved = true
-                                        if (elapsed >= 400 && drag != null) held = drag("down")
-                                    }
-                                    if (moved) {
-                                        val d = if (start) travel else delta
-                                        val speed = d.getDistance() / (lead.uptimeMillis - previousTime).coerceAtLeast(1)
-                                        val gain = (0.72f + speed * 0.36f).coerceIn(0.72f, 1.65f)
-                                        onMoveSample(d.x, d.y, sensitivity * gain)
-                                    }
-                                }
-                                previousTime = lead.uptimeMillis
-                                padActive = true
-                                event.changes.forEach { it.consume() }
-                                if (fingers.isEmpty()) {
-                                    onFlushMoves()
-                                    if (!moved && !scrolling && elapsed < 350) onClick()
-                                    done = true
-                                    break
-                                }
-                            }
-                        } finally {
-                            if (!done) onCancelMotion()
-                            if (held) drag?.invoke("up")
-                            padActive = false
-                        }
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            // Subtle tactile hardware dot-grid surface.
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = 22.dp.toPx()
-                val radius = 1.15.dp.toPx()
-                var y = step
-                while (y < size.height - step * 0.5f) {
-                    var x = step
-                    while (x < size.width - step * 0.5f) {
-                        drawCircle(color = GridDot, radius = radius, center = Offset(x, y))
-                        x += step
-                    }
-                    y += step
-                }
-            }
-            Text(
-                text = if (drag == null) "Move · Tap · Two fingers to scroll" else "Tap · Hold to drag · Two fingers to scroll",
-                color = if (padActive) TextSecondary else TextTertiary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
-            )
-        }
-
-        // Tactile vertical scroll rail with discrete grip marks.
-        Box(
-            modifier = Modifier
-                .width(54.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(22.dp))
-                .background(SurfaceRecessed)
-                .border(
-                    width = if (railActive) 1.5.dp else 1.dp,
-                    color = if (railActive) CobaltBright else Hairline,
-                    shape = RoundedCornerShape(22.dp)
-                )
-                .semantics { contentDescription = "Vertical scroll strip. Drag up or down to scroll." }
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = { railActive = true },
-                        onDragEnd = { railActive = false; onFlushMoves() },
-                        onDragCancel = { railActive = false; onCancelMotion() }
-                    ) { change, dragAmount ->
-                        change.consume()
-                        onScrollSample(-dragAmount.y / 22f)
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val half = 8.dp.toPx()
-                val step = 18.dp.toPx()
-                var y = step * 1.4f
-                while (y < size.height - step * 1.2f) {
-                    drawLine(
-                        color = if (railActive) CobaltBright else GridDot,
-                        start = Offset(cx - half, y),
-                        end = Offset(cx + half, y),
-                        strokeWidth = 1.6.dp.toPx()
-                    )
-                    y += step
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CapabilityBadge(label: String) {
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(SurfaceCard)
-            .border(1.dp, Hairline, CircleShape)
-            .padding(horizontal = 9.dp, vertical = 4.dp)
-    ) {
-        Text(label, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
-
-@Composable
-private fun TabChip(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .heightIn(min = 42.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) CobaltTint else Color.Transparent)
-            .border(1.dp, if (selected) CobaltBright.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(9.dp))
-            .clickable(role = Role.Tab, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            label,
-            color = if (selected) Color.White else TextSecondary,
-            fontSize = 13.5.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-        )
-    }
-}
-
-@Composable
-private fun TactileButton(label: String, a11y: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .semantics { contentDescription = a11y },
-        shape = RoundedCornerShape(13.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = SurfaceControl, contentColor = TextPrimary),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-    ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
-
-@Composable
-private fun DangerButton(label: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(50.dp),
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = DangerSurface, contentColor = DangerText)
-    ) {
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun DiagnosticsToggle(origin: String, fingerprint: String) {
-    var open by remember { mutableStateOf(false) }
-    val lines = listOfNotNull(
-        origin.takeIf { it.isNotBlank() }?.let { "Host: $it" },
-        fingerprint.takeIf { it.isNotBlank() }?.let { "Fingerprint: $it" }
-    )
-    if (lines.isEmpty()) return
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Grab handle
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button) { open = !open }
-                .padding(horizontal = 8.dp),
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { _, dragAmount ->
+                        if (dragAmount > 24f) onCollapse()
+                    }
+                },
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                if (open) "Hide connection details" else "Connection details",
-                color = TextTertiary,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium
-            )
+            Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(HandleGrey))
         }
-        if (open) {
-            Text(
-                text = lines.joinToString("\n"),
-                color = TextSecondary,
-                fontSize = 11.5.sp,
-                fontFamily = FontFamily.Monospace,
+
+        // Sheet header: laptop icon, name, status dot, optional Disconnect, collapse v
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            LaptopIcon(TextPrimary, 32.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    connected?.platform?.ifBlank { "My PC" } ?: "My PC",
+                    color = TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (connected != null) LiveGreen else OfflineGrey))
+                    Text(if (connected != null) "Connected" else "Offline", color = TextSecondary, fontSize = 12.5.sp)
+                }
+            }
+            if (connected != null) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .clip(CircleShape)
+                        .background(DangerSurface)
+                        .clickable(role = Role.Button, onClick = onDisconnect)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("End", color = DangerText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(ControlSurface)
+                    .border(1.dp, ControlBorder, CircleShape)
+                    .clickable(role = Role.Button, onClick = onCollapse)
+                    .semantics { contentDescription = "Collapse controller" },
+                contentAlignment = Alignment.Center
+            ) {
+                ChevronDownIcon(TextPrimary, 18.dp)
+            }
+        }
+
+        if (connected == null) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(SurfaceRecessed)
-                    .border(1.dp, Hairline, RoundedCornerShape(10.dp))
-                    .padding(12.dp)
-            )
+                    .height(140.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(TrackpadSurface)
+                    .border(1.dp, ControlBorder, RoundedCornerShape(20.dp))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Not connected to a PC yet.", color = TextSecondary, fontSize = 14.sp)
+                    Button(
+                        onClick = onScanClick,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SlateAccent, contentColor = Color.White)
+                    ) {
+                        Text("Scan QR to connect", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        } else {
+            when (tab) {
+                SheetTab.TRACKPAD, SheetTab.DESKTOP -> {
+                    // Large matte rounded trackpad canvas ("Move your finger")
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(TrackpadSurface)
+                            .border(
+                                width = if (padActive) 1.5.dp else 1.dp,
+                                color = if (padActive) ActiveBlue else ControlBorder,
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            .semantics { contentDescription = "Trackpad. Swipe to move, tap to click, hold to drag, two fingers to scroll." }
+                            .pointerInput(sensitivity, "live1" in connected.capabilities) {
+                                val canDrag = "live1" in connected.capabilities
+                                awaitEachGesture {
+                                    val first = awaitFirstDown()
+                                    first.consume()
+                                    var scrolling = false
+                                    var moved = false
+                                    var held = false
+                                    var done = false
+                                    var previousTime = first.uptimeMillis
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            if (event.changes.any { it.isConsumed }) break
+                                            val fingers = event.changes.filter { it.pressed }
+                                            val lead = event.changes.first()
+                                            val elapsed = lead.uptimeMillis - first.uptimeMillis
+                                            if (fingers.size > 1) {
+                                                if (held) break
+                                                if (!scrolling) onFlushMoves()
+                                                scrolling = true
+                                                val dy = fingers.sumOf { (it.position.y - it.previousPosition.y).toDouble() }
+                                                onScrollSample(-dy.toFloat() / fingers.size / 22f)
+                                            } else if (!scrolling) {
+                                                val delta = lead.position - lead.previousPosition
+                                                val travel = lead.position - first.position
+                                                val start = !moved && travel.getDistance() >= viewConfiguration.touchSlop
+                                                if (start) {
+                                                    moved = true
+                                                    if (elapsed >= 400 && canDrag) held = onLive("drag", "down")
+                                                }
+                                                if (moved) {
+                                                    val d = if (start) travel else delta
+                                                    val speed = d.getDistance() / (lead.uptimeMillis - previousTime).coerceAtLeast(1)
+                                                    val gain = (0.72f + speed * 0.36f).coerceIn(0.72f, 1.65f)
+                                                    onMoveSample(d.x, d.y, sensitivity * gain)
+                                                }
+                                            }
+                                            previousTime = lead.uptimeMillis
+                                            padActive = true
+                                            event.changes.forEach { it.consume() }
+                                            if (fingers.isEmpty()) {
+                                                onFlushMoves()
+                                                if (!moved && !scrolling && elapsed < 350) onLeftClick()
+                                                done = true
+                                                break
+                                            }
+                                        }
+                                    } finally {
+                                        if (!done) onCancelMotion()
+                                        if (held) onLive("drag", "up")
+                                        padActive = false
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (padActive) "" else "Move your finger",
+                            color = TextSecondary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Normal
+                        )
+                    }
+
+                    // Side-by-side Left click / Right click buttons
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ClickCard("Left click", highlight = 1, Modifier.weight(1f)) { onLeftClick() }
+                        ClickCard("Right click", highlight = 2, Modifier.weight(1f)) { onRightClick() }
+                    }
+
+                    // Unified Media / Volume bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(ControlSurface)
+                            .border(1.dp, ControlBorder, RoundedCornerShape(18.dp)),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BarIconButton("Volume down", Modifier.weight(1f)) { onMedia("down") }
+                        BarIconButton("Play or pause", Modifier.weight(1f)) { onMedia("toggle") }
+                        BarIconButton("Volume up", Modifier.weight(1f)) { onMedia("up") }
+                        Box(Modifier.width(1.dp).height(26.dp).background(ControlBorder))
+                        BarIconButton("Mute", Modifier.weight(0.9f)) { onMedia("mute") }
+                    }
+                }
+
+                SheetTab.KEYBOARD -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        KeyboardPanel(connected, onLive)
+                    }
+                }
+
+                SheetTab.MEDIA -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TactileButton("Play / Pause", "Play or pause media", Modifier.weight(1.4f)) { onMedia("toggle") }
+                            TactileButton("Mute", "Mute or unmute volume", Modifier.weight(1f)) { onMedia("mute") }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TactileButton("Vol −", "Volume down", Modifier.weight(1f)) { onMedia("down") }
+                            TactileButton("Vol +", "Volume up", Modifier.weight(1f)) { onMedia("up") }
+                            TactileButton("Calc", "Open Calculator", Modifier.weight(1f)) { onCalculator() }
+                        }
+                    }
+                }
+
+                SheetTab.PRESENT -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TactileButton("← Previous", "Previous slide", Modifier.weight(1f)) { onLive("key", "previous") }
+                            TactileButton("Next →", "Next slide", Modifier.weight(1f)) { onLive("key", "next") }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TactileButton("Play / Pause", "Play or pause", Modifier.weight(1f)) { onMedia("toggle") }
+                            TactileButton("Esc", "Escape key", Modifier.weight(1f)) { onLive("key", "esc") }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Pointer speed", color = TextSecondary, fontSize = 13.sp)
+                            Text("%.1f×".format(sensitivity), color = TextPrimary, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        Slider(
+                            value = sensitivity,
+                            onValueChange = { sensitivity = it },
+                            valueRange = 0.5f..3.0f,
+                            colors = SliderDefaults.colors(thumbColor = ActiveBlue, activeTrackColor = SlateAccent, inactiveTrackColor = ControlBorder)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom 4-icon mode bar (Keyboard | Media | Present | Desktop)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ModeTile("Keyboard", tab == SheetTab.KEYBOARD, Modifier.weight(1f), icon = { KeyboardIcon(it, 20.dp) }) {
+                onSelectTab(SheetTab.KEYBOARD)
+            }
+            ModeTile("Media", tab == SheetTab.MEDIA, Modifier.weight(1f), icon = { PlayIcon(it, 20.dp) }) {
+                onSelectTab(SheetTab.MEDIA)
+            }
+            ModeTile("Present", tab == SheetTab.PRESENT, Modifier.weight(1f), icon = { PresentIcon(it, 20.dp) }) {
+                onSelectTab(SheetTab.PRESENT)
+            }
+            ModeTile("Desktop", false, Modifier.weight(1f), icon = { MonitorIcon(it, 20.dp) }) {
+                onSelectTab(SheetTab.DESKTOP)
+            }
         }
     }
 }
 
 @Composable
-private fun CleanField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    modifier: Modifier = Modifier.fillMaxWidth(),
-    secret: Boolean = false
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label, fontSize = 13.sp) },
-        singleLine = true,
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = CobaltBright,
-            unfocusedBorderColor = Hairline,
-            focusedLabelColor = CobaltBright,
-            unfocusedLabelColor = TextTertiary,
-            focusedTextColor = TextPrimary,
-            unfocusedTextColor = TextPrimary,
-            cursorColor = CobaltBright
-        )
-    )
-}
-
-@Composable
-private fun RemoteDesktopView(
+private fun LiveDesktopScreen(
     state: SessionState.Connected,
     videoState: VideoUiState,
-    timerLabel: String,
-    onSwitchToTrackpad: () -> Unit,
+    onBackToHub: () -> Unit,
+    onOpenTrackpad: () -> Unit,
     onRetryStream: () -> Unit,
-    onStopStream: () -> Unit,
     onDisconnect: () -> Unit,
     onAbsMove: (Int, Int) -> Boolean,
     onTapAt: (Int, Int) -> Boolean,
@@ -1244,233 +1045,633 @@ private fun RemoteDesktopView(
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var showKeyboard by remember { mutableStateOf(false) }
 
-    val statsText = when {
-        videoState.streaming -> "${videoState.width}×${videoState.height} · %.0f fps · ${videoState.lastKb} KB".format(videoState.fps)
-        videoState.connecting -> "Connecting stream…"
-        videoState.notice.isNotEmpty() -> videoState.notice
-        else -> "Stream stopped"
-    }
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Compact top bar with honest measured stream telemetry and clear Disconnect.
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(CircleShape)
-                    .background(SurfaceCard)
-                    .border(1.dp, Hairline, CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier.size(7.dp).clip(CircleShape)
-                        .background(if (videoState.streaming) LiveGreen else VerifyAmber)
-                )
-                Text(
-                    statsText,
-                    color = TextPrimary,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    timerLabel,
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    style = TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
-                )
-            }
-            TactileButton("Rotate", "Toggle landscape or portrait") { onToggleOrientation() }
-            Button(
-                onClick = onDisconnect,
-                modifier = Modifier.heightIn(min = 42.dp),
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = DangerSurface, contentColor = DangerText),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-            ) {
-                Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        // Live Windows desktop canvas with zoom, pan, and exact normalized touch mapping.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color.Black)
-                .border(1.dp, Hairline, RoundedCornerShape(14.dp))
-                .onSizeChanged { viewSize = it }
-                .pointerInput(videoState.width, videoState.height) {
-                    awaitEachGesture {
-                        val first = awaitFirstDown()
-                        first.consume()
-                        var moved = false
-                        var pinched = false
-                        var dragging = false
-                        val startPos = first.position
-                        val startTime = first.uptimeMillis
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val pressed = event.changes.filter { it.pressed }
-                                if (pressed.size >= 2) {
-                                    pinched = true
-                                    if (dragging) { onLive("drag", "up"); dragging = false }
-                                    val zChange = event.calculateZoom()
-                                    val pan = event.calculatePan()
-                                    val nextZoom = (zoom * zChange).coerceIn(1f, 4f)
-                                    val maxX = ((viewSize.width * (nextZoom - 1f)) / 2f).coerceAtLeast(0f)
-                                    val maxY = ((viewSize.height * (nextZoom - 1f)) / 2f).coerceAtLeast(0f)
-                                    zoom = nextZoom
-                                    panX = (panX + pan.x).coerceIn(-maxX, maxX)
-                                    panY = (panY + pan.y).coerceIn(-maxY, maxY)
-                                } else if (!pinched && pressed.size == 1) {
-                                    val lead = pressed.first()
-                                    val travel = (lead.position - startPos).getDistance()
-                                    val elapsed = lead.uptimeMillis - startTime
-                                    if (!moved && travel >= viewConfiguration.touchSlop) {
-                                        moved = true
-                                        val mapped = CoordinateMapper.mapTouchToNormalized(
-                                            startPos.x, startPos.y,
-                                            viewSize.width.toFloat(), viewSize.height.toFloat(),
-                                            videoState.width, videoState.height,
-                                            zoom, panX, panY
-                                        )
-                                        if (mapped != null && elapsed >= 350L) {
-                                            dragging = onDragStartAt(mapped.first, mapped.second)
-                                        }
-                                    }
-                                    if (moved) {
-                                        val mapped = CoordinateMapper.mapTouchToNormalized(
-                                            lead.position.x, lead.position.y,
-                                            viewSize.width.toFloat(), viewSize.height.toFloat(),
-                                            videoState.width, videoState.height,
-                                            zoom, panX, panY
-                                        )
-                                        if (mapped != null) {
-                                            if (dragging) onAbsMove(mapped.first, mapped.second)
-                                            else if (zoom > 1.01f) {
-                                                val delta = lead.position - lead.previousPosition
-                                                val maxX = ((viewSize.width * (zoom - 1f)) / 2f).coerceAtLeast(0f)
-                                                val maxY = ((viewSize.height * (zoom - 1f)) / 2f).coerceAtLeast(0f)
-                                                panX = (panX + delta.x).coerceIn(-maxX, maxX)
-                                                panY = (panY + delta.y).coerceIn(-maxY, maxY)
-                                            } else {
-                                                onAbsMove(mapped.first, mapped.second)
-                                            }
-                                        }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .safeDrawingPadding()
+            .onSizeChanged { viewSize = it }
+            .pointerInput(videoState.width, videoState.height) {
+                awaitEachGesture {
+                    val first = awaitFirstDown()
+                    first.consume()
+                    var moved = false
+                    var pinched = false
+                    var dragging = false
+                    val startPos = first.position
+                    val startTime = first.uptimeMillis
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size >= 2) {
+                                pinched = true
+                                if (dragging) { onLive("drag", "up"); dragging = false }
+                                val zChange = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val nextZoom = (zoom * zChange).coerceIn(1f, 4f)
+                                val maxX = ((viewSize.width * (nextZoom - 1f)) / 2f).coerceAtLeast(0f)
+                                val maxY = ((viewSize.height * (nextZoom - 1f)) / 2f).coerceAtLeast(0f)
+                                zoom = nextZoom
+                                panX = (panX + pan.x).coerceIn(-maxX, maxX)
+                                panY = (panY + pan.y).coerceIn(-maxY, maxY)
+                            } else if (!pinched && pressed.size == 1) {
+                                val lead = pressed.first()
+                                val travel = (lead.position - startPos).getDistance()
+                                val elapsed = lead.uptimeMillis - startTime
+                                if (!moved && travel >= viewConfiguration.touchSlop) {
+                                    moved = true
+                                    val mapped = CoordinateMapper.mapTouchToNormalized(
+                                        startPos.x, startPos.y,
+                                        viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                        videoState.width, videoState.height, zoom, panX, panY
+                                    )
+                                    if (mapped != null && elapsed >= 350L) {
+                                        dragging = onDragStartAt(mapped.first, mapped.second)
                                     }
                                 }
-                                event.changes.forEach { it.consume() }
-                                if (pressed.isEmpty()) {
-                                    if (!moved && !pinched) {
-                                        val mapped = CoordinateMapper.mapTouchToNormalized(
-                                            startPos.x, startPos.y,
-                                            viewSize.width.toFloat(), viewSize.height.toFloat(),
-                                            videoState.width, videoState.height,
-                                            zoom, panX, panY
-                                        )
-                                        if (mapped != null) onTapAt(mapped.first, mapped.second)
+                                if (moved) {
+                                    val mapped = CoordinateMapper.mapTouchToNormalized(
+                                        lead.position.x, lead.position.y,
+                                        viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                        videoState.width, videoState.height, zoom, panX, panY
+                                    )
+                                    if (mapped != null) {
+                                        if (dragging) onAbsMove(mapped.first, mapped.second)
+                                        else if (zoom > 1.01f) {
+                                            val delta = lead.position - lead.previousPosition
+                                            val maxX = ((viewSize.width * (zoom - 1f)) / 2f).coerceAtLeast(0f)
+                                            val maxY = ((viewSize.height * (zoom - 1f)) / 2f).coerceAtLeast(0f)
+                                            panX = (panX + delta.x).coerceIn(-maxX, maxX)
+                                            panY = (panY + delta.y).coerceIn(-maxY, maxY)
+                                        } else onAbsMove(mapped.first, mapped.second)
                                     }
-                                    break
                                 }
                             }
-                        } finally {
-                            if (dragging) onLive("drag", "up")
+                            event.changes.forEach { it.consume() }
+                            if (pressed.isEmpty()) {
+                                if (!moved && !pinched) {
+                                    val mapped = CoordinateMapper.mapTouchToNormalized(
+                                        startPos.x, startPos.y,
+                                        viewSize.width.toFloat(), viewSize.height.toFloat(),
+                                        videoState.width, videoState.height, zoom, panX, panY
+                                    )
+                                    if (mapped != null) onTapAt(mapped.first, mapped.second)
+                                }
+                                break
+                            }
                         }
+                    } finally {
+                        if (dragging) onLive("drag", "up")
                     }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            val bmp = videoState.bitmap
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "Live Windows desktop",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = zoom
-                            scaleY = zoom
-                            translationX = panX
-                            translationY = panY
-                        }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = videoState.bitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Live Windows desktop",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = panX
+                        translationY = panY
+                    }
+            )
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    if (videoState.connecting) "Starting Windows screen stream…"
+                    else videoState.notice.ifEmpty { "Waiting for live desktop…" },
+                    color = TextSecondary,
+                    fontSize = 14.sp
                 )
-            } else {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Text(
-                        if (videoState.connecting) "Starting Windows screen stream…"
-                        else videoState.notice.ifEmpty { "Waiting for desktop stream…" },
-                        color = TextSecondary,
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center
-                    )
-                    if (!videoState.connecting) {
-                        Button(
-                            onClick = onRetryStream,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White)
-                        ) {
-                            Text("Start Viewing", fontWeight = FontWeight.SemiBold)
-                        }
+                if (!videoState.connecting) {
+                    Button(
+                        onClick = onRetryStream,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SlateAccent, contentColor = Color.White)
+                    ) {
+                        Text("Start streaming", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
 
+        // Top floating translucent status pill ("Windows · Live")
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp)
+                .clip(CircleShape)
+                .background(FloatingGlass)
+                .border(1.dp, FloatingBorder, CircleShape)
+                .clickable(role = Role.Button, onClick = onBackToHub)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(if (videoState.streaming) LiveGreen else VerifyAmber))
+            Text(
+                text = if (videoState.streaming) "${state.platform} · Live" else "${state.platform} · Connecting",
+                color = TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        // Top-right landscape/portrait toggle
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp, end = 12.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(FloatingGlass)
+                .border(1.dp, FloatingBorder, CircleShape)
+                .clickable(role = Role.Button, onClick = onToggleOrientation)
+                .semantics { contentDescription = "Rotate screen" },
+            contentAlignment = Alignment.Center
+        ) {
+            FitIcon(TextPrimary, 18.dp)
+        }
+
+        // Optional compact keyboard drawer above the floating toolbar
         if (showKeyboard) {
             Column(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 84.dp)
                     .fillMaxWidth()
                     .heightIn(max = 220.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(FloatingGlass)
+                    .border(1.dp, FloatingBorder, RoundedCornerShape(20.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 KeyboardPanel(state, onLive)
             }
         }
 
-        // Bottom control strip: zoom, scroll, keyboard toggle, stream toggle, trackpad mode.
+        // Bottom floating translucent pill toolbar (matches reference Live Desktop pill)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 16.dp)
+                .clip(CircleShape)
+                .background(FloatingGlass)
+                .border(1.dp, FloatingBorder, CircleShape)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            TactileButton("−", "Zoom out", Modifier.weight(0.7f)) {
-                zoom = (zoom - 0.5f).coerceAtLeast(1f)
-                if (zoom <= 1.01f) { panX = 0f; panY = 0f }
-            }
-            TactileButton("%.1f×".format(zoom), "Reset zoom", Modifier.weight(0.8f)) {
-                zoom = 1f; panX = 0f; panY = 0f
-            }
-            TactileButton("+", "Zoom in", Modifier.weight(0.7f)) {
-                zoom = (zoom + 0.5f).coerceAtMost(4f)
-            }
-            TactileButton("↑", "Scroll up", Modifier.weight(0.7f)) { onScrollStep(1) }
-            TactileButton("↓", "Scroll down", Modifier.weight(0.7f)) { onScrollStep(-1) }
-            TactileButton(if (showKeyboard) "Hide" else "Type", "Toggle keyboard and shortcuts", Modifier.weight(1f)) {
+            ToolbarIconButton("Toggle keyboard", active = showKeyboard) {
                 showKeyboard = !showKeyboard
             }
-            TactileButton("Pad", "Switch to Trackpad mode", Modifier.weight(0.85f)) { onSwitchToTrackpad() }
-            if (videoState.streaming) {
-                TactileButton("Pause", "Stop screen streaming", Modifier.weight(0.9f)) { onStopStream() }
+            ToolbarIconButton("Switch to trackpad cursor", active = !showKeyboard, tintActive = ActiveBlue) {
+                onOpenTrackpad()
+            }
+            ToolbarIconButton("Fit screen", active = false) {
+                zoom = 1f; panX = 0f; panY = 0f
+            }
+            ToolbarIconButton("Zoom in", active = zoom > 1.05f) {
+                zoom = when {
+                    zoom < 1.4f -> 1.5f
+                    zoom < 1.9f -> 2f
+                    zoom < 2.9f -> 3f
+                    else -> 1f
+                }
+                if (zoom <= 1.01f) { panX = 0f; panY = 0f }
+            }
+            Box(Modifier.width(1.dp).height(26.dp).background(FloatingBorder))
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(DangerRed)
+                    .clickable(role = Role.Button, onClick = onDisconnect)
+                    .semantics { contentDescription = "Disconnect from desktop" },
+                contentAlignment = Alignment.Center
+            ) {
+                HangupIcon(Color.White, 20.dp)
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSheet(
+    state: SessionState,
+    deviceLabel: String,
+    onDeviceLabelChange: (String) -> Unit,
+    lastNotice: String,
+    onManualConnect: (String, String, String, String) -> Boolean,
+    onDisconnect: () -> Unit,
+    onClose: () -> Unit
+) {
+    var endpoint by remember { mutableStateOf("") }
+    var spki by remember { mutableStateOf("") }
+    var cert by remember { mutableStateOf("") }
+    var ticket by remember { mutableStateOf("") }
+    var showManual by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(SheetSurface)
+            .border(1.dp, SheetBorder, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Settings", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            TactileButton("Done", "Close settings") { onClose() }
+        }
+        CleanField(deviceLabel, onDeviceLabelChange, "Phone display name")
+        Text(
+            "Version 0.9.1 · Private Wi-Fi · Pinned TLS. Each session requires fresh QR scan and 6-digit approval on the unlocked PC.",
+            color = TextTertiary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+        if (lastNotice.isNotEmpty()) {
+            Text("Last disconnect: $lastNotice", color = TextSecondary, fontSize = 12.sp)
+        }
+        if (state is SessionState.Connected) {
+            Button(
+                onClick = onDisconnect,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = DangerSurface, contentColor = DangerText)
+            ) {
+                Text("Disconnect", fontWeight = FontWeight.SemiBold)
+            }
+        }
+        TactileButton(if (showManual) "Hide manual pairing" else "Manual pairing", "Toggle manual pairing", Modifier.fillMaxWidth()) {
+            showManual = !showManual
+        }
+        if (showManual) {
+            CleanField(endpoint, { endpoint = it }, "Host address")
+            CleanField(spki, { spki = it }, "SPKI SHA-256 pin")
+            CleanField(cert, { cert = it }, "Certificate SHA-256 pin")
+            CleanField(ticket, { ticket = it.take(22) }, "One-time pairing key", secret = true)
+            Button(
+                onClick = { if (onManualConnect(endpoint, spki, cert, ticket)) ticket = "" },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = SlateAccent, contentColor = Color.White)
+            ) {
+                Text("Connect", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClickCard(label: String, highlight: Int, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier = modifier
+            .heightIn(min = 74.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(ControlSurface)
+            .border(1.dp, ControlBorder, RoundedCornerShape(18.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        MouseIcon(TextPrimary, 22.dp, highlight = highlight)
+        Text(label, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun ModeTile(label: String, selected: Boolean, modifier: Modifier, icon: @Composable (Color) -> Unit, onClick: () -> Unit) {
+    val bg = if (selected) SlateActive else ControlSurface
+    val border = if (selected) ActiveBlue.copy(alpha = 0.7f) else ControlBorder
+    val ink = if (selected) Color.White else TextSecondary
+    Column(
+        modifier = modifier
+            .heightIn(min = 60.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(16.dp))
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        icon(ink)
+        Text(label, color = ink, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+private fun BarIconButton(a11y: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = a11y },
+        contentAlignment = Alignment.Center
+    ) {
+        when (a11y) {
+            "Volume down" -> Text("Vol −", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            "Play or pause" -> PlayIcon(TextPrimary, 20.dp)
+            "Volume up" -> Text("Vol +", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            else -> SpeakerIcon(TextPrimary, 20.dp)
+        }
+    }
+}
+
+@Composable
+private fun ToolbarIconButton(a11y: String, active: Boolean, tintActive: Color = SlateActive, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(if (active) tintActive else Color.Transparent)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = a11y },
+        contentAlignment = Alignment.Center
+    ) {
+        when (a11y) {
+            "Toggle keyboard" -> KeyboardIcon(Color.White, 20.dp)
+            "Switch to trackpad cursor" -> CursorIcon(Color.White, 20.dp)
+            "Fit screen" -> FitIcon(Color.White, 19.dp)
+            else -> ZoomIcon(Color.White, 19.dp)
+        }
+    }
+}
+
+@Composable
+private fun KeyboardPanel(state: SessionState.Connected, live: (String, String) -> Boolean) {
+    var editor by remember { mutableStateOf<LiveEditor?>(null) }
+    var issue by remember { mutableStateOf(false) }
+    var shift by remember { mutableStateOf(false) }
+    Text("Tap a text field on your PC, then tap below. Do not type passwords.", color = TextSecondary, fontSize = 12.sp)
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 50.dp)
+            .clip(RoundedCornerShape(14.dp)).background(PlaceholderSurface).border(1.dp, ControlBorder, RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(if (issue) "Edit stopped. Tap to start again." else state.keyboard, color = if (issue) DangerText else TextPrimary, fontSize = 13.5.sp)
+        AndroidView(factory = { context ->
+            LiveEditor(context, { op, value ->
+                if (op == "key" && value == "arm") issue = false
+                live(op, value)
+            }, { issue = true }).also { editor = it }
+        }, modifier = Modifier.fillMaxWidth().height(50.dp))
+    }
+    val rows = listOf(
+        listOf("Esc" to "esc", "Bksp" to "backspace", "Enter" to "enter", "Tab" to "tab"),
+        listOf("Shift" to "shift", "←" to "left", "↑" to "up", "↓" to "down", "→" to "right"),
+        listOf("Copy" to "copy", "Paste" to "paste", "Undo" to "undo")
+    )
+    for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        for ((label, key) in row) {
+            TactileButton(if (key == "shift" && shift) "Shift ✓" else label, key, Modifier.weight(if (key == "shift") 1.3f else 1f)) {
+                if (key == "shift") shift = !shift
+                else {
+                    val shifted = shift && key in listOf("tab", "left", "right", "up", "down")
+                    editor?.shortcut(if (shifted) "shift" + key.replaceFirstChar { it.uppercase() } else key)
+                    shift = false
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TactileButton(label: String, a11y: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = a11y },
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = ControlSurface, contentColor = TextPrimary),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+    ) {
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CleanField(value: String, onValueChange: (String) -> Unit, label: String, secret: Boolean = false) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label, fontSize = 13.sp) },
+        singleLine = true,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = ActiveBlue,
+            unfocusedBorderColor = ControlBorder,
+            focusedLabelColor = ActiveBlue,
+            unfocusedLabelColor = TextTertiary,
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary,
+            cursorColor = ActiveBlue
+        )
+    )
+}
+
+// Crisp minimalist vector icons drawn via Compose Canvas (zero extra assets).
+@Composable
+private fun LaptopIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.065f
+        val w = this.size.width; val h = this.size.height
+        drawRoundRect(color, topLeft = Offset(w * 0.14f, h * 0.22f), size = Size(w * 0.72f, h * 0.48f), cornerRadius = CornerRadius(sw * 1.4f, sw * 1.4f), style = Stroke(sw))
+        drawLine(color, Offset(w * 0.05f, h * 0.76f), Offset(w * 0.95f, h * 0.76f), strokeWidth = sw * 1.3f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun MonitorIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.085f
+        val w = this.size.width; val h = this.size.height
+        drawRoundRect(color, topLeft = Offset(w * 0.12f, h * 0.18f), size = Size(w * 0.76f, h * 0.50f), cornerRadius = CornerRadius(sw * 1.2f, sw * 1.2f), style = Stroke(sw))
+        drawLine(color, Offset(w * 0.5f, h * 0.68f), Offset(w * 0.5f, h * 0.84f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.30f, h * 0.84f), Offset(w * 0.70f, h * 0.84f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun MouseIcon(color: Color, size: androidx.compose.ui.unit.Dp, highlight: Int) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.08f
+        val w = this.size.width; val h = this.size.height
+        drawRoundRect(color, topLeft = Offset(w * 0.24f, h * 0.10f), size = Size(w * 0.52f, h * 0.80f), cornerRadius = CornerRadius(w * 0.26f, w * 0.26f), style = Stroke(sw))
+        if (highlight == 1) drawRoundRect(ActiveBlue, Offset(w * 0.28f, h * 0.15f), Size(w * 0.21f, h * 0.25f), CornerRadius(w * 0.12f, w * 0.12f))
+        if (highlight == 2) drawRoundRect(ActiveBlue, Offset(w * 0.51f, h * 0.15f), Size(w * 0.21f, h * 0.25f), CornerRadius(w * 0.12f, w * 0.12f))
+        drawLine(color, Offset(w * 0.5f, h * 0.10f), Offset(w * 0.5f, h * 0.42f), sw)
+        drawLine(color, Offset(w * 0.24f, h * 0.42f), Offset(w * 0.76f, h * 0.42f), sw)
+    }
+}
+
+@Composable
+private fun KeyboardIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.08f
+        val w = this.size.width; val h = this.size.height
+        drawRoundRect(color, Offset(w * 0.08f, h * 0.24f), Size(w * 0.84f, h * 0.52f), CornerRadius(sw, sw), style = Stroke(sw))
+        for (i in 0..3) {
+            drawCircle(color, sw * 0.65f, Offset(w * (0.24f + i * 0.17f), h * 0.42f))
+        }
+        drawLine(color, Offset(w * 0.28f, h * 0.60f), Offset(w * 0.72f, h * 0.60f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun PlayIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.26f, h * 0.18f)
+            lineTo(w * 0.82f, h * 0.50f)
+            lineTo(w * 0.26f, h * 0.82f)
+            close()
+        }
+        drawPath(path, color, style = Stroke(w * 0.09f, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun PresentIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.085f
+        val w = this.size.width; val h = this.size.height
+        drawLine(color, Offset(w * 0.10f, h * 0.20f), Offset(w * 0.90f, h * 0.20f), sw, StrokeCap.Round)
+        drawRect(color, Offset(w * 0.18f, h * 0.20f), Size(w * 0.64f, h * 0.46f), style = Stroke(sw))
+        drawLine(color, Offset(w * 0.50f, h * 0.66f), Offset(w * 0.34f, h * 0.88f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.50f, h * 0.66f), Offset(w * 0.66f, h * 0.88f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SpeakerIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.09f
+        val path = Path().apply {
+            moveTo(w * 0.16f, h * 0.38f); lineTo(w * 0.34f, h * 0.38f)
+            lineTo(w * 0.54f, h * 0.20f); lineTo(w * 0.54f, h * 0.80f)
+            lineTo(w * 0.34f, h * 0.62f); lineTo(w * 0.16f, h * 0.62f); close()
+        }
+        drawPath(path, color, style = Stroke(sw, join = StrokeJoin.Round))
+        drawArc(color, -45f, 90f, false, Offset(w * 0.46f, h * 0.32f), Size(w * 0.28f, h * 0.36f), style = Stroke(sw, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+private fun CursorIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.26f, h * 0.16f)
+            lineTo(w * 0.78f, h * 0.54f)
+            lineTo(w * 0.52f, h * 0.60f)
+            lineTo(w * 0.40f, h * 0.84f)
+            close()
+        }
+        drawPath(path, color)
+    }
+}
+
+@Composable
+private fun FitIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.095f; val w = this.size.width; val h = this.size.height; val l = w * 0.22f
+        drawLine(color, Offset(w * 0.16f, h * 0.16f), Offset(w * 0.16f + l, h * 0.16f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.16f, h * 0.16f), Offset(w * 0.16f, h * 0.16f + l), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.84f, h * 0.16f), Offset(w * 0.84f - l, h * 0.16f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.84f, h * 0.16f), Offset(w * 0.84f, h * 0.16f + l), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.16f, h * 0.84f), Offset(w * 0.16f + l, h * 0.84f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.16f, h * 0.84f), Offset(w * 0.16f, h * 0.84f - l), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.84f, h * 0.84f), Offset(w * 0.84f - l, h * 0.84f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.84f, h * 0.84f), Offset(w * 0.84f, h * 0.84f - l), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ZoomIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.095f; val w = this.size.width; val h = this.size.height
+        val r = w * 0.28f; val c = Offset(w * 0.44f, h * 0.44f)
+        drawCircle(color, r, c, style = Stroke(sw))
+        drawLine(color, Offset(c.x - r * 0.45f, c.y), Offset(c.x + r * 0.45f, c.y), sw, StrokeCap.Round)
+        drawLine(color, Offset(c.x, c.y - r * 0.45f), Offset(c.x, c.y + r * 0.45f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.64f, h * 0.64f), Offset(w * 0.86f, h * 0.86f), sw * 1.15f, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun HangupIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height
+        drawArc(color, 200f, 140f, false, Offset(w * 0.10f, h * 0.36f), Size(w * 0.80f, h * 0.56f), style = Stroke(w * 0.15f, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+private fun GearIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.085f
+        val c = Offset(w / 2f, h / 2f)
+        drawCircle(color, w * 0.16f, c, style = Stroke(sw))
+        drawCircle(color, w * 0.33f, c, style = Stroke(sw))
+        for (i in 0 until 8) {
+            val a = Math.toRadians(i * 45.0)
+            val dx = kotlin.math.cos(a).toFloat()
+            val dy = kotlin.math.sin(a).toFloat()
+            drawLine(color, Offset(c.x + dx * w * 0.33f, c.y + dy * h * 0.33f), Offset(c.x + dx * w * 0.44f, c.y + dy * h * 0.44f), sw * 1.1f, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun PlusIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.11f; val w = this.size.width; val h = this.size.height
+        drawLine(color, Offset(w * 0.22f, h / 2f), Offset(w * 0.78f, h / 2f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w / 2f, h * 0.22f), Offset(w / 2f, h * 0.78f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ChevronRightIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.11f; val w = this.size.width; val h = this.size.height
+        drawLine(color, Offset(w * 0.36f, h * 0.22f), Offset(w * 0.66f, h * 0.50f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.66f, h * 0.50f), Offset(w * 0.36f, h * 0.78f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ChevronUpIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.11f; val w = this.size.width; val h = this.size.height
+        drawLine(color, Offset(w * 0.22f, h * 0.64f), Offset(w * 0.50f, h * 0.36f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.50f, h * 0.36f), Offset(w * 0.78f, h * 0.64f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ChevronDownIcon(color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val sw = this.size.minDimension * 0.11f; val w = this.size.width; val h = this.size.height
+        drawLine(color, Offset(w * 0.22f, h * 0.36f), Offset(w * 0.50f, h * 0.64f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.50f, h * 0.64f), Offset(w * 0.78f, h * 0.36f), sw, StrokeCap.Round)
     }
 }

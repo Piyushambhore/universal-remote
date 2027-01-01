@@ -19,7 +19,7 @@ internal sealed class LiveInput(IDesktop desktop) : IDisposable
                 if (cmd is { Op: "key", Value: "arm" }) return armed = desktop.Focus(true);
                 if (!armed || !desktop.Focus(false)) return armed = false;
             }
-            if (cmd.Op is "click" or "launch" or "drag") armed = false;
+            if (cmd.Op is "click" or "rclick" or "launch" or "drag") armed = false;
             if (cmd.Op == "drag")
             {
                 if (Dragging == (cmd.Value == "down")) throw new InvalidDataException();

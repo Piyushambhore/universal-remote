@@ -140,6 +140,7 @@ public sealed class NativeDesktop : IDesktop
             "abs" => [new() { X = cmd.X, Y = cmd.Y, MouseFlags = 0x0001 | 0x4000 | 0x8000 }],
             "scroll" => [new() { Data = cmd.X * 120, MouseFlags = 0x800 }],
             "click" => [new() { MouseFlags = 2 }, new() { MouseFlags = 4 }],
+            "rclick" => [new() { MouseFlags = 0x0008 }, new() { MouseFlags = 0x0010 }],
             "drag" => [new() { MouseFlags = cmd.Value == "down" ? 2 : 4 }],
             "key" => Chord(cmd.Value),
             "text" => cmd.Value.SelectMany(c => Keys(c, true)).ToArray(),

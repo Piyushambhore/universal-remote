@@ -28,7 +28,7 @@ public sealed class Program : Application
 
     public override void Initialize()
     {
-        RequestedThemeVariant = ThemeVariant.Light;
+        RequestedThemeVariant = ThemeVariant.Dark;
         Styles.Add(new FluentTheme());
     }
     public override void OnFrameworkInitializationCompleted()

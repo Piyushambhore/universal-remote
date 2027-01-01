@@ -19,7 +19,7 @@ namespace UniversalRemote;
 public sealed class HostWindow : Window
 {
     static IBrush Ink(string hex) => new SolidColorBrush(Color.Parse(hex));
-    static TextBlock Label(string text, double size = 14, string hex = "#465065", FontWeight? weight = null) => new()
+    static TextBlock Label(string text, double size = 14, string hex = "#A8B1C2", FontWeight? weight = null) => new()
     {
         Text = text, TextWrapping = TextWrapping.Wrap, FontSize = size,
         Foreground = Ink(hex), LineHeight = size * 1.4,
@@ -30,34 +30,34 @@ public sealed class HostWindow : Window
         Content = caption, HorizontalAlignment = HorizontalAlignment.Stretch,
         HorizontalContentAlignment = HorizontalAlignment.Center, MinHeight = 44,
         CornerRadius = new CornerRadius(12), FontWeight = FontWeight.SemiBold, FontSize = 14,
-        Background = Ink(accent ? "#1747CC" : danger ? "#FFF0F2" : "#F2F5FC"),
-        Foreground = Ink(accent ? "#FFFFFF" : danger ? "#9F1830" : "#181D29"),
-        BorderBrush = Ink(accent ? "#AEE0FF" : danger ? "#F4CED7" : "#D4DDEB"),
+        Background = Ink(accent ? "#425675" : danger ? "#2B1618" : "#272B34"),
+        Foreground = Ink(accent ? "#FFFFFF" : danger ? "#F87171" : "#F3F5F8"),
+        BorderBrush = Ink(accent ? "#5B7399" : danger ? "#5E252A" : "#3A404D"),
         BorderThickness = new Thickness(1)
     };
     static TextBox ReadOnlyBox(string value, double size = 12) => new()
     {
         Text = value, IsReadOnly = true, FontSize = size,
-        Background = Ink("#F7F9FE"), Foreground = Ink("#26354C"),
-        BorderBrush = Ink("#DCE2EE"), CornerRadius = new CornerRadius(9),
+        Background = Ink("#14171D"), Foreground = Ink("#D5DCE8"),
+        BorderBrush = Ink("#313641"), CornerRadius = new CornerRadius(9),
         FontFamily = new FontFamily("Consolas,Menlo,monospace")
     };
 
     readonly Border statusPill = new()
     {
         CornerRadius = new CornerRadius(99), Padding = new Thickness(11, 4),
-        Background = Ink("#172B47"), BorderBrush = Ink("#2E4A73"), BorderThickness = new Thickness(1),
+        Background = Ink("#1E222A"), BorderBrush = Ink("#343A46"), BorderThickness = new Thickness(1),
         VerticalAlignment = VerticalAlignment.Center
     };
     readonly TextBlock statusBadge = new()
     {
-        Text = "Stopped", FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Ink("#B8CCE8")
+        Text = "Stopped", FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Ink("#A8B1C2")
     };
-    readonly TextBlock status = Label("Pair", 30, "#181D29", FontWeight.SemiBold);
-    readonly TextBlock hint = Label("", 13, "#505B70");
+    readonly TextBlock status = Label("Pair", 30, "#F3F5F8", FontWeight.SemiBold);
+    readonly TextBlock hint = Label("", 13, "#949EAF");
     readonly StackPanel panel = new() { Spacing = 12 };
     readonly ComboBox address = new() { HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40 };
-    readonly TextBlock addressNote = Label("", 12, "#485574");
+    readonly TextBlock addressNote = Label("", 12, "#949EAF");
     readonly ComboBox modeSelect = new()
     {
         HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40,
@@ -70,7 +70,7 @@ public sealed class HostWindow : Window
     };
     readonly StackPanel trustedFields = new() { Spacing = 10 };
     readonly StackPanel directFields = new() { Spacing = 9 };
-    readonly TextBlock identityPreview = Label("Protected per-host identity is created automatically on first pairing.", 12.5, "#485574");
+    readonly TextBlock identityPreview = Label("Protected per-host identity is created automatically on first pairing.", 12.5, "#949EAF");
     readonly Button rotateIdentity = ButtonFor("Rotate host identity");
     readonly TextBox name = new() { Watermark = "Exact certificate DNS name or selected IP" };
     readonly TextBox path = new() { Watermark = "Select a local .pfx or .p12" };
@@ -79,8 +79,8 @@ public sealed class HostWindow : Window
     {
         Watermark = "000000", MaxLength = 6, FontSize = 24,
         HorizontalContentAlignment = HorizontalAlignment.Center,
-        Background = Ink("#F7F9FE"), Foreground = Ink("#1747CC"),
-        BorderBrush = Ink("#CDD6E6"), CornerRadius = new CornerRadius(12),
+        Background = Ink("#14171D"), Foreground = Ink("#93B4F5"),
+        BorderBrush = Ink("#3B4252"), CornerRadius = new CornerRadius(12),
         FontFamily = new FontFamily("Consolas,Menlo,monospace")
     };
     readonly Button start = ButtonFor("Pair", accent: true);
@@ -94,13 +94,13 @@ public sealed class HostWindow : Window
     {
         Content = "Allow Remote Desktop (stream selected monitor to phone)",
         IsChecked = false, FontSize = 13.5, FontWeight = FontWeight.SemiBold,
-        Foreground = Ink("#181D29")
+        Foreground = Ink("#F3F5F8")
     };
     readonly ComboBox monitorSelect = new()
     {
         HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40
     };
-    readonly TextBlock streamStatus = Label("Not streaming.", 12.5, "#1747CC", FontWeight.SemiBold);
+    readonly TextBlock streamStatus = Label("Not streaming.", 12.5, "#93B4F5", FontWeight.SemiBold);
     readonly Button stopViewing = ButtonFor("Stop screen streaming");
     List<MonitorInfo> availableMonitors = [];
     Session? current;
@@ -121,7 +121,7 @@ public sealed class HostWindow : Window
     readonly Expander options = new() { Header = "Network and identity", HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly StackPanel diagnostics = new() { Spacing = 9 };
     readonly ScrollViewer scroll = new();
-    readonly TextBlock network = Label("", 14, "#1747CC", FontWeight.SemiBold);
+    readonly TextBlock network = Label("", 14, "#93B4F5", FontWeight.SemiBold);
     DesktopSafety? safety;
     readonly bool fixture;
 
@@ -131,15 +131,15 @@ public sealed class HostWindow : Window
         Title = "Universal Remote";
         using var icon = typeof(HostWindow).Assembly.GetManifestResourceStream("192.png")!;
         Icon = new WindowIcon(icon);
-        Width = 520; Height = 680; MinWidth = 330; MinHeight = 430;
-        Background = Ink("#F5F7FB");
+        Width = 520; Height = 700; MinWidth = 330; MinHeight = 430;
+        Background = Ink("#101216");
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
         statusPill.Child = statusBadge;
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.0", 11.5, "#1747CC", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.9.1", 11.5, "#93B4F5", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);
@@ -157,10 +157,10 @@ public sealed class HostWindow : Window
 
         scroll.Content = new Border
             {
-                CornerRadius = new CornerRadius(20),
+                CornerRadius = new CornerRadius(22),
                 Padding = new Thickness(20),
-                Background = Ink("#FFFFFF"),
-                BorderBrush = Ink("#DCE2EE"),
+                Background = Ink("#1E2128"),
+                BorderBrush = Ink("#313641"),
                 BorderThickness = new Thickness(1),
                 Child = panel
             };
@@ -259,9 +259,9 @@ public sealed class HostWindow : Window
     void SetBadge(string text)
     {
         statusBadge.Text = text;
-        statusBadge.Foreground = Ink("#123CA8");
-        statusPill.Background = Ink("#EAF0FF");
-        statusPill.BorderBrush = Ink("#CEDAFF");
+        statusBadge.Foreground = text == "Live" ? Ink("#34D399") : text == "Approval needed" ? Ink("#FBBF24") : Ink("#A8B1C2");
+        statusPill.Background = Ink("#1E222A");
+        statusPill.BorderBrush = text == "Live" ? Ink("#235342") : Ink("#343A46");
     }
 
     void SyncModeFields()
@@ -339,7 +339,7 @@ public sealed class HostWindow : Window
         start.IsEnabled = true;
         hint.Text = message;
 
-        panel.Children.Add(Label("Join the same private Wi-Fi on both devices.", 17, "#181D29", FontWeight.SemiBold));
+        panel.Children.Add(Label("Join the same private Wi-Fi on both devices.", 17, "#F3F5F8", FontWeight.SemiBold));
         panel.Children.Add(network);
         panel.Children.Add(Label("Choose your phone app"));
         panel.Children.Add(modeSelect);
@@ -355,7 +355,7 @@ public sealed class HostWindow : Window
             panel.Children.Add(monitorSelect);
         }
         panel.Children.Add(start);
-        panel.Children.Add(Label("Included in 0.9.0: Remote Desktop (live Windows monitor stream + touch/zoom/pan), live keyboard (Type tab + Esc), hold-to-drag, two-finger scroll, media, Calculator, and session duration.", 12, "#485574"));
+        panel.Children.Add(Label("Included in 0.9.1: Remote Desktop (live Windows monitor stream + touch/zoom/pan), Device Hub controller, right-click, live keyboard (Type + Esc), hold-to-drag, scroll, media, Calculator, and session duration.", 12, "#949EAF"));
         panel.Children.Add(options);
         options.IsExpanded = address.SelectedItem as string == "127.0.0.1";
         SyncModeFields();
@@ -398,7 +398,7 @@ public sealed class HostWindow : Window
         {
             long exp = DateTimeOffset.UtcNow.AddSeconds(120).ToUnixTimeSeconds();
             string payload = PairQr.EncodeV2(origin, identity.SpkiPinBase64Url, identity.CertPinBase64Url, ticket, exp);
-            panel.Children.Add(Label("In the Android app, tap Scan desktop QR code.", 15.5, "#181D29", FontWeight.SemiBold));
+            panel.Children.Add(Label("In the Android app, tap + or Scan QR code.", 15.5, "#F3F5F8", FontWeight.SemiBold));
             using var qr = QRCodeGenerator.GenerateQrCode(payload, QRCodeGenerator.ECCLevel.M);
             using var code = new PngByteQRCode(qr);
             bitmap = new Bitmap(new MemoryStream(code.GetGraphic(8)));
@@ -448,15 +448,15 @@ public sealed class HostWindow : Window
         allow.IsEnabled = false;
         challenge = code;
         digits.Text = "";
-        panel.Children.Add(Label("Request from “" + label + "”", 20, "#181D29", FontWeight.SemiBold));
-        panel.Children.Add(Label("The phone supplies this name. Enter the six digits shown on your phone.", 13.5, "#46536F"));
+        panel.Children.Add(Label("Request from “" + label + "”", 20, "#F3F5F8", FontWeight.SemiBold));
+        panel.Children.Add(Label("The phone supplies this name. Enter the six digits shown on your phone.", 13.5, "#A8B1C2"));
         panel.Children.Add(digits);
-        panel.Children.Add(Label("Approving grants pointer, clicks, typing, shortcuts (including paste), media keys and Calculator. Close private windows first.", 12.5, "#485574"));
+        panel.Children.Add(Label("Approving grants pointer, clicks, typing, shortcuts (including paste), media keys and Calculator. Close private windows first.", 12.5, "#949EAF"));
         if (current?.AllowDesktop == true && current.SelectedMonitor is { } mon)
-            panel.Children.Add(Label($"Remote Desktop ON: will stream {mon.Label} live to this phone while unlocked.", 13, "#9F1830", FontWeight.SemiBold));
+            panel.Children.Add(Label($"Remote Desktop ON: will stream {mon.Label} live to this phone while unlocked.", 13, "#F87171", FontWeight.SemiBold));
         int limit = current?.Seconds ?? 900;
         panel.Children.Add(Label(limit == 0 ? "Access until disconnect. Stay at this computer." :
-            $"Access for {limit / 60} minutes. Stay at this computer.", 14, "#1747CC", FontWeight.SemiBold));
+            $"Access for {limit / 60} minutes. Stay at this computer.", 14, "#93B4F5", FontWeight.SemiBold));
         panel.Children.Add(allow);
         hint.Text = "If you did not request access, press Escape.";
         digits.Focus();
@@ -475,9 +475,9 @@ public sealed class HostWindow : Window
     void Connected(string label)
     {
         Phase("Connected", "Live", current?.Seconds ?? 900);
-        panel.Children.Add(Label("Approved for this session", 13, "#1747CC", FontWeight.SemiBold));
-        panel.Children.Add(Label(label, 24, "#181D29", FontWeight.Bold));
-        panel.Children.Add(Label("Pointer, scroll, text, media and Calculator controls are active. Keep this window open while connected.", 13.5, "#46536F"));
+        panel.Children.Add(Label("Approved for this session", 13, "#34D399", FontWeight.SemiBold));
+        panel.Children.Add(Label(label, 24, "#F3F5F8", FontWeight.Bold));
+        panel.Children.Add(Label("Pointer, scroll, text, media and Calculator controls are active. Keep this window open while connected.", 13.5, "#A8B1C2"));
         if (current?.AllowDesktop == true && current.SelectedMonitor is { } mon)
         {
             streamStatus.Text = $"Remote Desktop ready for {mon.Label}. Waiting for phone to start viewing.";
@@ -631,7 +631,7 @@ public sealed class HostWindow : Window
                 "idle-timeout" or "rate-limit" or "invalid-frame" or "input-error" or "socket-closed" => reason,
                 _ => "closed"
             };
-            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.0 reason={safeReason} duration={configuredSeconds}s";
+            string entry = $"{DateTimeOffset.UtcNow:O} version=0.9.1 reason={safeReason} duration={configuredSeconds}s";
             var lines = File.Exists(logPath) ? File.ReadAllLines(logPath).TakeLast(19).ToList() : [];
             lines.Add(entry);
             File.WriteAllLines(logPath, lines);

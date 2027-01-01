@@ -63,6 +63,7 @@ class RemoteDesktopProtocolTest {
         assertEquals("[1,4,\"desktop\",\"start\"]", WireProtocol.encodeDesktop(4, "start"))
         assertEquals("[1,5,\"desktop\",\"stop\"]", WireProtocol.encodeDesktop(5, "stop"))
         assertEquals("[1,6,\"key\",\"esc\"]", WireProtocol.encodeLive(6, "key", "esc"))
+        assertEquals("[1,7,\"rclick\"]", WireProtocol.encodeRightClick(7))
 
         val token = "AAAAAAAAAAAAAAAAAAAAAA"
         val grant = WireProtocol.parseServerMessage("[1,\"desktop\",\"$token\",1920,1080,0]") as ServerMessage.Desktop
