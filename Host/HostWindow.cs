@@ -126,7 +126,7 @@ public sealed class HostWindow : Window
         var topRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(statusPill, Dock.Right);
         topRow.Children.Add(statusPill);
-        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.7.9", 11.5, "#1747CC", FontWeight.Bold));
+        topRow.Children.Add(Label("UNIVERSAL REMOTE     /     0.8.0", 11.5, "#1747CC", FontWeight.Bold));
 
         var header = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(topRow);
@@ -490,7 +490,7 @@ public sealed class HostWindow : Window
             stop.IsVisible = true;
             NativeDesktop.Check();
             stop.Content = "Cancel pairing";
-            safety = new DesktopSafety(lifetime);
+            safety = new DesktopSafety(lifetime, binding.Address);
             if (!NativeDesktop.Permitted())
                 throw new SetupError("Review Accessibility in System Settings → Privacy & Security. Grant access only to Universal Remote, then restart.");
             if (!safety.Safe()) throw new SetupError("Unlock this computer. Return to the main desktop and select Pair.");
@@ -515,6 +515,7 @@ public sealed class HostWindow : Window
                 token.ThrowIfCancellationRequested();
                 ShowPair(binding.Origin, session.Ticket, hostIdentity);
                 await session.Ended.WaitAsync(token);
+                message = DescribeEndReason(session.EndReason, direct);
             }
             finally
             {
@@ -562,6 +563,22 @@ public sealed class HostWindow : Window
             if (!closed) Setup(message);
         }
     }
+
+    static string DescribeEndReason(string reason, bool direct) => reason switch
+    {
+        "client-bye" => "Phone disconnected. Select Pair for a fresh QR code.",
+        "session-expired" => "Session duration ended. Select Pair for a fresh QR code.",
+        "owner-revoked" => "Access stopped (desktop lock, network change, or window closed). Select Pair to start again.",
+        "drag-timeout" => "Drag paused without signal for 3 seconds; button released and session closed.",
+        "idle-timeout" => "No signal from phone for 20 seconds. Check Wi-Fi and pair again.",
+        "rate-limit" => "Input limit reached. Select Pair to start again.",
+        "invalid-frame" => "Unexpected protocol frame rejected. Update both apps and pair again.",
+        "input-error" => "Windows blocked desktop input (for example, an elevated window or lock screen). Pair again.",
+        "socket-closed" => "Connection closed by phone or Wi-Fi network. Pair again.",
+        _ => direct
+            ? "Session closed. Select Pair for a fresh QR code and approval."
+            : "Session closed. Enter the PFX password again for a new QR and fresh approval."
+    };
 
     static X509Certificate2 LoadIdentity(string file, string? secret, string host)
     {

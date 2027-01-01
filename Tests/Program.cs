@@ -196,7 +196,52 @@ Console.WriteLine($"PASS {count} protocol, address, session, identity, persisten
 await Smoke.Run(approve: false);
 await Smoke.Run(revoke: true);
 await Smoke.RunV2Pinned();
+await RunDragTimeoutAndEndReasonRegression();
 return await Smoke.Run();
+
+static async Task RunDragTimeoutAndEndReasonRegression()
+{
+    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    using var id = HostIdentity.CreateEphemeral(IPAddress.Loopback);
+    var binding = new Binding(IPAddress.Loopback, IPAddress.Loopback, "127.0.0.1", 0);
+    var desktop = new TestTarget();
+    var consent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var session = new Session(desktop, (_, _, ct) => consent.Task.WaitAsync(ct), TimeProvider.System, stop.Token);
+    await using var app = Server.Build(binding, id.Certificate, session);
+    await app.StartAsync(stop.Token);
+    string origin = app.Urls.Single();
+    using var ws = new System.Net.WebSockets.ClientWebSocket();
+    ws.Options.Proxy = null;
+    ws.Options.SetRequestHeader("Origin", origin);
+    ws.Options.SetRequestHeader("X-UR-Input", "live1");
+    ws.Options.RemoteCertificateValidationCallback = (_, c, _, _) => id.Certificate.Equals(c);
+    await ws.ConnectAsync(new Uri(origin.Replace("https:", "wss:") + "/v1"), stop.Token);
+    Task Send(params object[] v) => ws.SendAsync(new ArraySegment<byte>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(v)),
+        System.Net.WebSockets.WebSocketMessageType.Text, true, stop.Token);
+    async Task<string> Recv() { var b = new byte[1024]; var r = await ws.ReceiveAsync(b.AsMemory(), stop.Token); return Encoding.UTF8.GetString(b, 0, r.Count); }
+    await Send(1, "pair", session.Ticket, "DragCheck");
+    await Recv();
+    consent.SetResult(true);
+    var approved = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(await Recv());
+    await Send(1, "ready", approved[2].GetString()!);
+    await Recv();
+    // Send drag down + 1s status keepalives past 5s (must stay alive and never abort).
+    await Send(1, 1, "drag", "down");
+    await Recv();
+    for (int s = 2; s <= 5; s++)
+    {
+        await Task.Delay(1000, stop.Token);
+        await Send(1, s, "status");
+        if (!(await Recv()).Contains("\"status\"")) throw new Exception("Expected status during drag keepalive");
+    }
+    // Now go silent for >3s during drag: host MUST release drag safely and record drag-timeout.
+    await session.Ended.WaitAsync(TimeSpan.FromSeconds(5));
+    if (session.EndReason != "drag-timeout") throw new Exception("Expected drag-timeout, got " + session.EndReason);
+    if (!desktop.History.Select(c => c.Value).SequenceEqual(new[] { "down", "up" }))
+        throw new Exception("Drag was not cleanly released on drag-timeout");
+    await app.StopAsync(stop.Token);
+    Console.WriteLine("PASS drag keepalive survives 5s and dead-peer drag-timeout releases button cleanly.");
+}
 
 sealed class Clock : TimeProvider
 {

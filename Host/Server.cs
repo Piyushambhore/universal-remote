@@ -13,6 +13,8 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
     TimeProvider clock, CancellationToken ownerStop, Action<string>? connected = null, Func<bool>? safe = null, int duration = 900)
 {
     public int Seconds { get; private set; } = 900;
+    public string EndReason { get; private set; } = "";
+    void SetReason(string reason) { if (EndReason.Length == 0) EndReason = reason; }
     public static int Duration(int requested, bool negotiated) => requested is 0 or 900 or 1800 or 3600
         ? negotiated ? requested : 900 : throw new ArgumentOutOfRangeException(nameof(requested));
     public string Ticket { get; } = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(16));
@@ -83,14 +85,28 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
             {
                 var last = clock.GetTimestamp();
                 var lastUtc = clock.GetUtcNow();
-                int timeout = stream?.Dragging == true ? 3 : 20;
+                bool dragging = stream?.Dragging == true;
+                int timeout = dragging ? 3 : 20;
                 idle.CancelAfter(TimeSpan.FromSeconds(timeout));
-                var bytes = await ReadFrame(socket, buffer, idle.Token);
-                if (!Safe || (Seconds != 0 && !Within(since, startedUtc, Seconds)) || !Within(last, lastUtc, timeout) || !input.Take()) return;
+                ReadOnlyMemory<byte> bytes;
+                try
+                {
+                    bytes = await ReadFrame(socket, buffer, idle.Token);
+                }
+                catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+                {
+                    SetReason(dragging ? "drag-timeout" : "idle-timeout");
+                    return;
+                }
+                if (ownerStop.IsCancellationRequested || !Safe) { SetReason("owner-revoked"); return; }
+                if (Seconds != 0 && !Within(since, startedUtc, Seconds)) { SetReason("session-expired"); return; }
+                if (!Within(last, lastUtc, timeout)) { SetReason(dragging ? "drag-timeout" : "idle-timeout"); return; }
+                if (!input.Take()) { SetReason("rate-limit"); return; }
                 var cmd = Wire.ReadCommand(bytes, seq);
                 int seconds = Seconds == 0 ? 0 : Seconds - (int)clock.GetElapsedTime(since).TotalSeconds;
-                if ((Seconds != 0 && seconds <= 0) || cmd.Op == "bye") return;
-                if (!live && cmd.Op is "key" or "drag") return;
+                if (Seconds != 0 && seconds <= 0) { SetReason("session-expired"); return; }
+                if (cmd.Op == "bye") { SetReason("client-bye"); return; }
+                if (!live && cmd.Op is "key" or "drag") { SetReason("invalid-frame"); return; }
                 if (cmd.Op == "status")
                 {
                     await Send(socket, new object[] { 1, "status", seconds }, stop.Token);
@@ -101,7 +117,7 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                         "launch" => launch.Take(), "text" or "key" => typing.Take(), "media" => media.Take(), _ => true
                     }))
                 {
-                    if (cmd.Op is "key" || (live && cmd.Op == "text")) return;
+                    if (cmd.Op is "key" || (live && cmd.Op == "text")) { SetReason("rate-limit"); return; }
                     await Send(socket, new object[] { 1, "slow" }, stop.Token);
                     continue;
                 }
@@ -119,7 +135,14 @@ public sealed class Session(IDesktop desktop, Func<string, string, CancellationT
                 }
             }
         }
-        catch (Exception) { /* Fail closed. Never record frames or tickets. */ }
+        catch (OperationCanceledException)
+        {
+            SetReason(ownerStop.IsCancellationRequested || !Safe ? "owner-revoked" :
+                (Seconds != 0 && EndReason.Length == 0 ? "socket-closed" : "session-expired"));
+        }
+        catch (InvalidDataException) { SetReason("invalid-frame"); }
+        catch (InvalidOperationException) { SetReason("input-error"); }
+        catch (Exception) { SetReason("socket-closed"); /* Fail closed. Never record frames or tickets. */ }
         finally
         {
             try { stream?.Dispose(); }
