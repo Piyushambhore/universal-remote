@@ -1,0 +1,46 @@
+name: Publish verified 0.9.2 packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-092.yml]
+concurrency: publish-universal-remote-092
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'Piyushambhore/universal-remote' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_RUN: '53112112057'
+      EXPECTED: bcfd6c8cd30462d1f5a4b62f462001b8591610e2
+    steps:
+      - name: Verify tag, repository, source workflow and run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.9.2" --jq .object.sha)" = "$EXPECTED"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" | jq -e '
+            .head_sha == env.EXPECTED and .repository.id == 1519907925 and
+            .head_branch == "main" and .path == ".github/workflows/ci.yml" and
+            .event == "push" and .conclusion == "success"'
+      - uses: actions/checkout@v4
+        with:
+          ref: bcfd6c8cd30462d1f5a4b62f462001b8591610e2
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53112112057
+          pattern: preview-*
+          path: release
+          merge-multiple: true
+      - name: Publish once as Latest and verify desktop and Android assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -lh release
+          GITHUB_SHA="$EXPECTED" bash ci/publish-092.sh
