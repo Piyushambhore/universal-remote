@@ -42,6 +42,8 @@ test('public demo stays synthetic and explains all routes', async ({ page }) => 
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Local Wi-Fi remote control');
   await expect(page.getByText('Demo only')).toBeVisible();
   await expect(page.getByText(/No device connected/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Connection troubleshooting ↗' })).toHaveAttribute('href', /docs\/LAN-TROUBLESHOOTING\.md$/);
+  await expect(page.getByText(/Windows Remote Desktop is optional/)).toBeVisible();
 
   await page.locator('#pad').tap();
   await expect(page.locator('#count')).toHaveText('1 click');
@@ -104,8 +106,42 @@ test('privacy policy loads isolated with accurate disclosures', async ({ page })
   await expect(page.getByText(/DPAPI/)).toBeVisible();
   await expect(page.getByText(/allowBackup="false"/)).toBeVisible();
   await expect(page.getByText(/6-digit code/)).toBeVisible();
+  await expect(page.getByText(/resume the same authenticated session within 60 seconds/)).toBeVisible();
   for (const [width, height] of [[320, 568], [390, 844], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
+});
+
+test('mobile download CTA survives automatic detection and resetting the CPU picker', async ({ page }, testInfo) => {
+  await mockSite(page);
+  await page.goto(url);
+  const android = testInfo.project.name === 'Android Chrome model';
+  const cta = page.locator('#hero-cta');
+  const initialHref = android ? /android-test\.apk$/ : '#setup';
+  const initialLabel = android ? 'Download Android APK ↓' : 'Set up iPhone PWA →';
+
+  await expect(cta).toHaveAttribute('href', initialHref);
+  await expect(cta).toHaveText(initialLabel);
+  await page.locator('#cpu').selectOption('win');
+  await expect(cta).toHaveAttribute('href', /win-x64\.msi$/);
+  await page.locator('#cpu').selectOption('');
+  await expect(page.locator('#recommended')).toBeHidden();
+  await expect(cta).toHaveAttribute('href', initialHref);
+  await expect(cta).toHaveText(initialLabel);
+});
+
+test('unknown desktop CPU keeps the current release CTA', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (X11; Linux x86_64)' });
+  });
+  await mockSite(page);
+  await page.goto(url);
+  const cta = page.locator('#hero-cta');
+  await expect(cta).toHaveAttribute('href', '#downloads');
+  await expect(cta).toHaveText('Download v0.9.5 ↓');
+  await page.locator('#cpu').selectOption('arm');
+  await expect(cta).toHaveAttribute('href', /osx-arm64\.dmg$/);
+  await page.locator('#cpu').selectOption('other');
+  await expect(cta).toHaveText('Download v0.9.5 ↓');
 });

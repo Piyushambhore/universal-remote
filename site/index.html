@@ -157,12 +157,13 @@
         <li class="card step">
           <span class="step-num">STEP 03</span>
           <h3>Approve 6 digits</h3>
-          <p>Type the six digits shown on your phone into the visible desktop window within 45 seconds. Sessions last at most 15 minutes and stop when closed or minimized.</p>
+          <p>Type the six digits shown on your phone into the visible desktop window within 45 seconds. Choose an access duration (15 minutes by default). Closing the host or locking the computer ends access; Windows can optionally keep an approved session active when minimized with a tray indicator.</p>
         </li>
       </ol>
 
       <div class="setup-links">
         <a href="https://github.com/Piyushambhore/universal-remote/blob/main/SETUP.md">Full setup guide ↗</a>
+        <a href="https://github.com/Piyushambhore/universal-remote/blob/main/docs/LAN-TROUBLESHOOTING.md">Connection troubleshooting ↗</a>
         <a href="https://github.com/Piyushambhore/universal-remote/blob/main/threat-model.md">Threat model ↗</a>
       </div>
     </section>
@@ -185,11 +186,11 @@
         </article>
         <article class="card pillar">
           <h3>Narrow controls, no shell</h3>
-          <p>Only pointer move/click/scroll, plain text (≤ 80 chars, no controls), media keys, and Calculator launch are permitted over strict array messages. No screen sharing, clipboard, file transfer, or arbitrary commands.</p>
+          <p>Controls use validated messages. Windows Remote Desktop is optional and streams only the selected monitor after explicit owner opt-in. Clipboard contents cannot be read; there is no file transfer or arbitrary command execution.</p>
         </article>
         <article class="card pillar">
-          <h3>No tracking or persistence</h3>
-          <p>No cookies, analytics, cloud storage, auto-start, or background services. Android requests only <code>INTERNET</code> and optional in-memory <code>CAMERA</code> for QR scanning, with backups and cleartext traffic disabled.</p>
+          <h3>No tracking or cloud storage</h3>
+          <p>No analytics or cloud relay. Host identity and minimal sanitized session-end logs stay on the computer. Android requests only <code>INTERNET</code> and optional in-memory <code>CAMERA</code> for QR scanning, with backups and cleartext traffic disabled.</p>
         </article>
       </div>
       <div class="setup-links">

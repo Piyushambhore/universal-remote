@@ -101,6 +101,9 @@ el('phone').onchange = el('host').onchange = guide;
 reset();
 guide();
 
+// Preserve the page's current release CTA, or the detected phone's setup action.
+let defaultHeroCta = { href: el('hero-cta').getAttribute('href'), label: el('hero-cta').textContent };
+
 function setHeroCta(href, label) {
   const cta = el('hero-cta');
   if (!cta) return;
@@ -120,7 +123,7 @@ function recommend() {
     el('host').value = choice === 'win' ? 'Windows' : 'macOS';
   } else {
     link.removeAttribute('href');
-    setHeroCta('#downloads', 'Download v0.9.2 ↓');
+    setHeroCta(defaultHeroCta.href, defaultHeroCta.label);
   }
   el('suggestion').textContent = (
     choice === 'intel' ? 'Intel Macs require a local source build.' :
@@ -137,12 +140,12 @@ async function detect() {
   const mobileMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
   if (/iPhone|iPad/.test(ua) || mobileMac) {
     el('phone').value = 'iPhone';
-    setHeroCta('#setup', 'Set up iPhone PWA →');
+    defaultHeroCta = { href: '#setup', label: 'Set up iPhone PWA →' };
     return recommend();
   }
   if (/Android/.test(ua)) {
     el('phone').value = 'Android';
-    setHeroCta(el('android').href, 'Download Android APK ↓');
+    defaultHeroCta = { href: el('android').href, label: 'Download Android APK ↓' };
     return recommend();
   }
   if (/Macintosh/.test(ua)) el('host').value = 'macOS';

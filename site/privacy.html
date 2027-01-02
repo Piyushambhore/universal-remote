@@ -65,7 +65,7 @@
 
     <section class="card">
       <h2>4. Explicit consent &amp; session limits</h2>
-      <p>The desktop host starts stopped and requires fresh owner consent for every session by typing the phone's 6-digit code into the visible desktop window. Minimizing or closing the host, backgrounding the Android app, clicking Disconnect/Revoke, losing network connectivity, or reaching the 15-minute maximum ends access immediately. There is no silent persistence, background service, or automatic reconnection.</p>
+      <p>The desktop host starts stopped and requires fresh owner consent for each new session by typing the phone's 6-digit code into the visible desktop window. The owner chooses the duration; compatible clients support 15 minutes, 30 minutes, 1 hour or until disconnect, while older clients retain the 15-minute limit. Closing the host, locking the computer, revoking access, losing network connectivity or reaching expiry ends the session. Minimizing normally ends access unless the owner enables the Windows tray-indicator option. On compatible Android and Windows builds, switching apps while unlocked pauses input and capture, releases held controls, and can resume the same authenticated session within 60 seconds (subject to expiry). Locking, screen-off, process death, network loss or expiry ends access; there is no unattended reconnection.</p>
     </section>
 
     <section class="card">
